@@ -12,6 +12,30 @@ _688ZZ=[8,16,5,true,false,0,0]; // ID, OD, width, shielded, flanged, flange OD, 
 wall=2;
 motor_recess=0.8;
 horn_recess=2.5;
+jaw_t=3; // gripper arms, gears and idlers
+grip_nut_recess=3;
+grip_bolt_l=2*ceil((jaw_t+6-grip_nut_recess)/2); // M3 pivot bolts, rounded up to 2 mm lengths
+echo("grip_bolt_l",grip_bolt_l);
+
+// M3 DIN 985: https://www.asmc.net/product_images/ASMC_reference_full/metnutd985.pdf
+// Bearing face at BOT, nylon collar at TOP; collar and insert details are approximate.
+module m3_nyloc_nut(thread=true,anchor=CENTER,spin=0,orient=UP) {
+    attachable(anchor,spin,orient,d=5.5/cos(30),l=4) {
+        down(2) union() {
+            color("#888") union() {
+                nut("M3",thickness=2.4,nutwidth=5.5,thread=thread,
+                    bevel1=true,bevel2=false,ibevel2=false,anchor=BOT,$slop=0);
+                up(2.4-ep) difference() {
+                    cyl(d=5.5,h=1.6+ep,rounding2=0.4,anchor=BOT);
+                    down(ep) cyl(d=4.3,h=1.6+ep*3,anchor=BOT);
+                }
+            }
+            color("#36b") up(2.4) tube(od=4.3,id=3,h=1.3,anchor=BOT);
+        }
+        children();
+    }
+}
+// !m3_nyloc_nut();
 
 // https://en.robotis.com/data/item/explain/1893207946_3f718e6b_xl330.png
 // Horn face at the origin, shaft along +Z, case extending toward -Y and -Z.
@@ -128,7 +152,21 @@ module xl330(anchor="horn",spin=0,orient=UP,idler_disk=false,drive=0,simple=fals
 
 // !xl330();
 
-// Corvid's tested micro_servo_horn() insert, registered to the stock horn face.
+// Corvid's tested micro_servo_horn() insert, registered to the stock horn face,
+// and the cut for its retaining screw, which seats 1.65 below that face.
+module horn_insert() {
+    down(2.9) intersection() {
+        xrot(90) import("../corvid/xl330-horn.stl",convexity=10);
+        up(1.25) cyl(d=8,h=4,anchor=TOP);
+    }
+    down(2.4) cyl(d=9.7,h=2.4+ep,chamfer1=1,anchor=BOT);
+}
+module horn_insert_neg() down(1.65) {
+    cyl(d=2.64,h=4+ep,anchor=TOP);
+    cuboid([1.45,2.1,4+ep],rounding=0.2,edges="Z",anchor=TOP+BACK);
+    cyl(d=6,h=20,anchor=BOT); // screw head, out through the gear
+}
+
 module base_motor_gear(anchor="horn",spin=0,orient=UP) {
     anchors=[
         named_anchor("horn",[0,0,0]),
@@ -137,18 +175,10 @@ module base_motor_gear(anchor="horn",spin=0,orient=UP) {
     attachable(anchor,spin,orient,d=14,l=10,cp=[0,0,5],anchors=anchors) {
         color("#6ba") difference() {
             union() {
-                down(2.9) intersection() {
-                    xrot(90) import("../corvid/xl330-horn.stl",convexity=10);
-                    up(1.25) cyl(d=8,h=4,anchor=TOP);
-                }
-                down(2.4) cyl(d=9.7,h=2.4+ep,chamfer1=1,anchor=BOT);
+                horn_insert();
                 spur_gear(mod=1,teeth=14,thickness=10,anchor=BOT);
             }
-            down(1.65) {
-                cyl(d=2.64,h=4+ep,anchor=TOP);
-                cuboid([1.45,2.1,4+ep],rounding=0.2,edges="Z",anchor=TOP+BACK);
-                cyl(d=6,h=11.65+ep,anchor=BOT);
-            }
+            horn_insert_neg();
         }
         children();
     }
@@ -406,9 +436,14 @@ t1=12;
 t2=12;
 t3=12;
 face_width=4;
+grip_teeth=20;
+grip_mod=15/grip_teeth; // Equal gears on the 15 mm horn-to-screw spacing.
 
 // shaft_l sets the two 9 mm shafts; servo_mount_l sets the upper 11 mm servo mount.
 module wrist(anchor,orient,spin,shaft_l=28,servo_mount_l=10) {
+    // Opposite motor turns bend the wrist; matching turns twist it.
+    drive_a=(t2*pose[4]+t3*pose[5])/t1;
+    drive_b=(-t2*pose[4]+t3*pose[5])/t1;
     attachable(anchor,orient,spin) {
         zrot(45) l4() {
             // Install before the two wrist motors; 3 mm engagement in the horn.
@@ -417,28 +452,45 @@ module wrist(anchor,orient,spin,shaft_l=28,servo_mount_l=10) {
                     atype="head",anchor=BOT);
             position("wrist") {
                 zrot(-45) up(shaft_l+33.14+$slop) {
-                    wrist_pin2() {
-                        %color("#888") screw("M3,14",head="socket",atype="head",drive="hex",orient=TOP)
-                            attach(BOT) up(9.9) nut("M3",thickness=4,bevel=true);
+                    xrot(-pose[4]) wrist_pin2() {
+                        %color_this("#888") screw("M3,16",head="socket",atype="head",drive="hex",orient=TOP)
+                            attach(BOT) up(9.88) m3_nyloc_nut(anchor=BOT);
                     }
                     xflip_copy() wrist_pin3();
                 }
-                right(2.6) fwd($slop/2) xl330(spin=270,anchor=BOT+LEFT)
-                    attach("horn") up($slop) wrist_pin(shaft_l) {
-                        wrist_pivot() {
-                            wrist2(servo_mount_l) xl330(spin=90,idler_disk=true,drive=-grip) gripper();
+                right(2.6) fwd($slop/2) xl330(spin=270,drive=drive_a,anchor=BOT+LEFT)
+                    position("horn") up($slop) wrist_pin(shaft_l,drive=drive_a) {
+                        wrist_pivot(bend=pose[4]) {
+                            wrist2(servo_mount_l,phase=pose[4]*t2/t3) {
+                                xl330(spin=90,drive=pose[6],horn=false,idler_disk=true)
+                                    attach("horn") gripper_jaw(horn=true,anchor="horn") {
+                                        position("screw") color("#888") down(4.9)
+                                            import("../corvid/xl330/part_10.stl",convexity=10);
+                                        // M2x6 tapping screws, with 3 mm engagement in the idler disk.
+                                        position("idler_screws") zrot_copies(n=4) right(6)
+                                            color("#888") screw("M2",l=6,head="pan",drive="phillips",thread=false,
+                                                atype="head",anchor=BOT,orient=DOWN);
+                                    }
+                                color("#888") screw("M2",l=8,head="pan",drive="phillips",thread=false,
+                                    atype="head",anchor=BOT,orient=RIGHT);
+                                color_this("#888") screw("M3",l=grip_bolt_l,head="socket",drive="hex",thread=false,
+                                    atype="head",anchor=BOT,orient=RIGHT)
+                                    position(BOT) down(jaw_t+1.5+$slop-ep-grip_nut_recess)
+                                        m3_nyloc_nut(thread=false,anchor=BOT,spin=30-pose[6],orient=DOWN);
+                                gripper_jaw(spin=-pose[6],orient=LEFT);
+                            }
                         }
-                        %color("#888") screw("M3,14",head="socket",atype="head",drive="hex")
-                            attach(BOT) up(9.8) nut("M3",thickness=4,bevel=true,spin=-15);
+                        %color_this("#888") screw("M3,16",head="socket",atype="head",drive="hex",anchor=BOT,orient=DOWN)
+                            attach(BOT) up(9.69) m3_nyloc_nut(anchor=BOT,spin=-15);
                         zrot_copies(n=4) right(6)
                             color("#888") screw("M2",l=6,head="pan",drive="phillips",thread=false,
                                 atype="head",anchor=BOT);
                     }
-                left(2.6) back($slop/2) xl330(spin=90,anchor=BOT+LEFT)
-                    attach("horn") up($slop) wrist_pin(shaft_l) {
+                left(2.6) back($slop/2) xl330(spin=90,drive=drive_b,anchor=BOT+LEFT)
+                    position("horn") up($slop) wrist_pin(shaft_l,drive=drive_b) {
                         wrist_pivot();
-                        %color("#888") screw("M3,14",head="socket",atype="head",drive="hex")
-                            attach(BOT) up(9.8) nut("M3",thickness=4,bevel=true,spin=-15);
+                        %color_this("#888") screw("M3,16",head="socket",atype="head",drive="hex",anchor=BOT,orient=DOWN)
+                            attach(BOT) up(9.69) m3_nyloc_nut(anchor=BOT,spin=-15);
                         zrot_copies(n=4) right(6)
                             color("#888") screw("M2",l=6,head="pan",drive="phillips",thread=false,
                                 atype="head",anchor=BOT);
@@ -453,10 +505,10 @@ module wrist_pin2() {
     tag_scope("wrist_pin2") color_this("#ccc") diff() {
         xcyl(d=5-$slop,l=14.3-$slop);
         xcyl(d=5.5,l=8,chamfer=0.5);
-        up(0.5) cyl(d=5.5,l=6.7-$slop*2);
-        down(3) screw_hole("M3",l=14,head="socket",atype="head",orient=BOT,anchor=BOT,$slop=0.1);
+        down(2.75) cyl(d=5.5,h=6.6-$slop,anchor=BOT); // flat seat below the cross-shaft
+        down(3) screw_hole("M3",l=16,head="socket",atype="head",orient=BOT,anchor=BOT,$slop=0.1);
     }
-    up(8.6) children(0); // screw
+    up(8.63) children(0); // screw
 }
 
 module wrist_pin3() {
@@ -465,226 +517,216 @@ module wrist_pin3() {
         xcyl(d=5-$slop,l=x,anchor=LEFT);
         right(x) {
             xcyl(d=7.5-$slop*2,h=7.25,chamfer=0.7+$slop,anchor=LEFT);
-            up(3.55+$slop) right(7.25/2) screw_hole("M3",l=14,head="socket",atype="head",orient=TOP,anchor=BOT,$slop=0.1);
+            right(7.25/2) cyl(d=5.5,h=3.75-$slop,anchor=BOT); // flat nyloc seat
+            up(3.55+$slop) right(7.25/2) screw_hole("M3",l=16,head="socket",atype="head",orient=TOP,anchor=BOT,$slop=0.1);
         }
     }
 }
 
 // The flange reaches the horn at -$slop, preserving the gear height.
-module wrist_pin(shaft_l=28) {
+module wrist_pin(shaft_l=28,drive=0) {
     head_r=2+$slop;
     diff() {
         color_this("#ccc") down($slop) cyl(d=18,h=3,anchor=BOT);
         color_this("#ccc") up(wall/2) cyl(d=5.8,h=shaft_l+wall+0.4,anchor=BOT);
         color_this("#ccc") cyl(d=9,h=shaft_l,chamfer2=-0.8,anchor=BOT)
-        attach(TOP) color_this("#ccc")
+        attach(TOP) color_this("#ccc") gear_spin(drive)
             bevel_gear(mod=mod,teeth=t1,mate_teeth=t2,anchor=BOT,spiral=0,cutter_radius=0,face_width=face_width) {
-                if ($children>0) attach_gear(45+180) children(0); // wrist_pivot
-                if ($children>1) attach(BOT,BOT) down(1) tag("keep") children(1); // m3 screw
+                attach_gear(45+180) children(0); // wrist_pivot
                 attach(BOT,BOT) down(1)
-                    screw_hole("M3",l=14,head="socket",atype="head",anchor=BOT,$slop=0.1,counterbore=shaft_l+wall);
+                    screw_hole("M3",l=16,head="socket",atype="head",anchor=BOT,$slop=0.1,counterbore=shaft_l+wall);
             }
-        tag("remove") zrot_copies(n=4) right(6) {
+        tag("remove") zrot(drive) zrot_copies(n=4) right(6) {
             down($slop+ep) cyl(d=2+$slop*2,h=3+ep*2,anchor=BOT);
             up(3-$slop+ep) zscale(2)
                 cyl(r=head_r,h=0.9+head_r,rounding2=head_r,anchor=BOT);
         }
     }
-    if ($children>2) up(3-$slop) children(2); // horn screws
+    up(shaft_l+1) children(1); // stationary pivot bolt
+    zrot(drive) up(3-$slop) children(2); // horn screws
 }
-// !up($slop) wrist_pin(); // print
+// !up($slop) wrist_pin(9); // print
 
-module wrist_pivot() {
+module wrist_pivot(bend=0) {
     tag_scope() diff() {
         color_this("#6ba") bevel_gear(mod=mod,teeth=t2,mate_teeth=t1,spiral=0,cutter_radius=0,face_width=face_width)
         attach(BOT,BOT) color_this("#6ba") bevel_gear(mod=mod,teeth=t2,mate_teeth=t3,spiral=0,cutter_radius=0,face_width=face_width)
-        attach_gear(90) {
+        attach_gear(90+bend) {
             tag("remove") cyl(d=5,h=11);
             children();
         }
     }
 }
 
-module wrist2(servo_mount_l=10) {
+module wrist2(servo_mount_l=10,phase=0) {
     face_width=4;
     color_this("#6ba") tag_scope() diff() {
         bevel_gear(mod=mod,teeth=t3,mate_teeth=t2,spiral=0,cutter_radius=0,face_width=face_width)
-            attach(BOT) color_this("#6ba") cyl(d=11,h=servo_mount_l,anchor=BOT) {
+            // Follow the tooth phase introduced by the changing mesh angle.
+            zrot(phase) attach(BOT) color_this("#6ba") cyl(d=11,h=servo_mount_l,anchor=BOT) {
                 attach(TOP,BOT) down(servo_mount_l)
-                    screw_hole("M3",l=14,head="socket",atype="head",anchor=BOT,$slop=0.1,counterbore=servo_mount_l+0.2);
-                position(TOP) color_this("#6ba") wrist_bracket();
-                attach(TOP,FWD) up($slop) children(0); // servo
+                    screw_hole("M3",l=16,head="socket",atype="head",anchor=BOT,$slop=0.1,counterbore=servo_mount_l+0.2);
+                position(TOP) wrist_bracket() {
+                    tag("keep") children(2); // M3 bracket screws
+                    tag("keep") children(3); // gripper jaw
+                }
+                attach(TOP,LEFT) up($slop) children(0); // servo
+                position(TOP) up(2+$slop) xflip_copy() ycopies(30)
+                    right(23/2+$slop+wall-motor_recess) tag("keep") children(1); // bracket screws
             }
     }
 }
-// !wrist2(16); // print
+// !wrist2(6); // print
 
 // U-bracket for the gripper motor, printed as part of wrist2.
-// Seat at the origin, flush with the shaft end; arms on ±X at the motor's lower 16 x 30 holes.
+// Seat at the origin, flush with the shaft end; arms on ±X at the lower pair of 30 mm-spaced holes.
 module wrist_bracket() {
     x=23/2+$slop;
-    difference() {
+    z2=wall*2;
+    z=x+z2+ep;
+    tag_scope()
+    color_this("#6ba") difference() {
         union() {
-            cuboid([x*2+wall*2,22.4,wall],anchor=TOP);
+            cuboid([(z-ep)*2,34,wall],chamfer=2,edges="Z",anchor=TOP);
             xflip_copy() right(x)
-                cuboid([wall,22.4,7],chamfer=2,edges=[TOP+FWD,TOP+BACK],anchor=LEFT+BOT);
+                cuboid([z2,34,20],chamfer=1,edges=[TOP+FWD,TOP+BACK,BACK+RIGHT,FWD+RIGHT],anchor=LEFT+BOT);
             down(wall) cyl(d1=11,d2=19,h=wall,anchor=TOP);
         }
-        up(2+$slop) xflip_copy() ycopies(16) {
+        xflip_copy() fwd(7.5) up(10+$slop) left(z-1) screw_hole("M3",l=grip_bolt_l,head="socket",atype="head",orient=RIGHT,anchor=BOT,$slop=0.1);
+        back(7.5) up(10+$slop) {
+            xcyl(d=10,h=z,anchor=RIGHT);
+        }
+        back(7.5) up(10+$slop) {
+            s=16+$slop*2;
+            xcyl(d=s,h=z,anchor=LEFT);
+            right(14.5-$slop) xcyl(d=16+$slop*2,h=z-14.5+$slop+ep,anchor=LEFT); // idler jaw flange
+            xrot(-45) cuboid([z,s,s],chamfer=-13,edges=[TOP+FWD,TOP+BACK],anchor=LEFT+BOT);
+        }
+        // Side access to the lower jack, through the floor toward the bevel gear.
+        right(9) fwd(1.5) up(1+ep)
+            cuboid([6.2+$slop*2,10.4+$slop*2,wall*3+ep*2],anchor=TOP+LEFT);
+        up(2+$slop) xflip_copy() yflip_copy() fwd(15) {
             right(x-ep) xcyl(d=2+$slop*2,h=wall+ep*2,anchor=LEFT);
-            right(x+wall+ep) xcyl(d=4+$slop*2,h=motor_recess+ep,anchor=RIGHT);
+            right(z) {
+                d=4+$slop*2;
+                h=z2-wall+motor_recess+ep;
+                xcyl(d=d,h=h,anchor=RIGHT);
+                cuboid([h,d,d],anchor=RIGHT+BACK);
+            }
         }
     }
+    xflip_copy() fwd(7.5) up(10+$slop) left(z-1) children(0);
+    left(z-ep+$slop) fwd(7.5) up(10+$slop) children(1);
 }
 
-finger_l=40; // pivot to pad centre
-pad=5;
-// The finger gears and the horn gear set where the two finger pivots sit above the horn.
-pivot_x=gear_dist(mod=1,teeth1=14,teeth2=14)/2;
-pivot_y=sqrt(gear_dist(mod=1.5,teeth1=12,teeth2=12)^2-pivot_x^2);
-
-// Everything the gripper motor carries, as children of its xl330(drive=-grip):
-// closed at horn zero, opening turns the horn negative.
-module gripper() {
-    // PHS M2x8 TAP: the upper four hold the palm, the lower four the wrist bracket.
-    down(14.5) zflip_copy() up(23/2+$slop+wall-motor_recess) fwd(7.5) grid_copies([16,30],n=2)
-        color("#888") screw("M2",l=8,head="pan",drive="phillips",thread=false,
-            atype="head",anchor=BOT);
-    gripper_palm();
-    attach("horn") gripper_pinion()
-        position(TOP) down(1.5) zrot_copies(n=4) right(6)
-            color("#888") screw("M2",l=8,head="pan",drive="phillips",thread=false,
-                atype="head",anchor=BOT);
-    // PHS M2x6 TAP locks each finger to its shaft.
-    move([-pivot_x,pivot_y,-14.5]) zrot(grip) {
-        gripper_finger();
-        gripper_shaft(drive=true);
-        up(6) zrot(150) right(5.5-motor_recess)
-            color("#888") screw("M2",l=6,head="pan",drive="phillips",thread=false,
-                atype="head",anchor=BOT,orient=RIGHT);
-    }
-    move([pivot_x,pivot_y,-14.5]) zrot(-grip) {
-        gripper_finger(right=true);
-        zrot(-120) gripper_shaft();
-        up(6) zrot(30) right(5.5-motor_recess)
-            color("#888") screw("M2",l=6,head="pan",drive="phillips",thread=false,
-                atype="head",anchor=BOT,orient=RIGHT);
-    }
+// -5..130 degrees needs ten horn teeth and nine pivot teeth, including entry and exit contact.
+// Tooth centres: -234..-72 on the horn jaw, 81..225 on the pivot jaw after its spin.
+module gripper_teeth(horn=false) {
+    cyl(r=root_radius(mod=grip_mod,teeth=grip_teeth,profile_shift=0,backlash=0.1),h=jaw_t,anchor=BOT);
+    spur_gear(mod=grip_mod,teeth=grip_teeth,thickness=jaw_t,hide=grip_teeth-(horn?10:9),
+        gear_spin=horn?-162:-54,profile_shift=0,backlash=0.1,anchor=BOT);
 }
 
-// Saddle on the top end of the gripper motor, on its upper 16 x 30 holes.
-// Horn face at the origin as in xl330(); the fingers pivot at [±pivot_x,pivot_y].
-module gripper_palm(anchor="horn",spin=0,orient=UP) {
-    w=22.4;
-    t=23+$slop*2+wall*2;
-    floor_y=9.5+$slop;
-    top_y=pivot_y+6.3;
-    cheek=[pivot_x*2+12.6,top_y-floor_y];
-    anchors=[named_anchor("horn",[0,0,0])];
-    attachable(anchor,spin,orient,size=[cheek.x,top_y-4,t],
-        cp=[0,top_y/2+2,-14.5],anchors=anchors) {
-        color("#ddd") down(14.5) difference() {
+// Replaces the stock horn, like base_motor_gear(); the gear stays gap above the horn face.
+module gripper_horn_gear(anchor="horn",spin=0,orient=UP) {
+    gap=wall*2+$slop*2-2.5;
+    anchors=[
+        named_anchor("horn",[0,0,0],DOWN),
+        named_anchor("screw",[0,0,-1.65])
+    ];
+    attachable(anchor,spin,orient,d=15,l=gap+jaw_t,cp=[0,0,(gap+jaw_t)/2],anchors=anchors) {
+        color("#ddd") difference() {
             union() {
-                back(floor_y) cuboid([w,1.6,t],anchor=FWD);
-                zflip_copy() up(t/2) back(floor_y+ep)
-                    cuboid([w,floor_y-4,wall],rounding=2,edges=[FWD+LEFT,FWD+RIGHT],anchor=TOP+BACK);
-                // Cheeks: 4 in front, the rest behind the 12 wide finger slot.
-                back(floor_y) up(t/2)
-                    cuboid([cheek.x,cheek.y,4],chamfer=(cheek.x-w)/2,edges="Z",anchor=TOP+FWD);
-                back(floor_y) down(t/2)
-                    cuboid([cheek.x,cheek.y,t-16-$slop*2],chamfer=(cheek.x-w)/2,edges="Z",anchor=BOT+FWD);
+                horn_insert();
+                cyl(d=9.7,h=gap+ep,anchor=BOT);
+                up(gap) gripper_teeth(horn=true);
             }
-            cyl(d=17,h=t+ep*2); // horn and idler
-            back(floor_y-ep) up(t/2-4)
-                cuboid([9,1.6+ep*2,12+$slop*2],anchor=FWD+TOP); // lets the sector gears pass
-            back(pivot_y) xcopies(pivot_x*2) {
-                up(t/2+ep) cyl(d=9+$slop,h=4+ep*2,anchor=TOP);
-                down(t/2+ep) cyl(d=7+$slop,h=t-16-$slop*2+ep*2,anchor=BOT);
-            }
-            zflip_copy() up(t/2+ep) back(7.5) xcopies(16) {
-                cyl(d=2+$slop*2,h=wall+ep*2,anchor=TOP);
-                cyl(d=4+$slop*2,h=motor_recess+ep,anchor=TOP);
-            }
+            horn_insert_neg();
         }
         children();
     }
 }
-// !xrot(180) gripper_palm(); // print
+// !xrot(180) gripper_horn_gear(anchor=TOP);
 
-// Left finger, closed: pivot axis at the origin, pad on the X=pivot_x plane and centred on Z=0.
-// right=true mirrors it and turns the sector gear half a tooth so the pair meshes.
-module gripper_finger(right=false,anchor="pivot",spin=0,orient=UP) {
-    anchors=[named_anchor("pivot",[0,0,0])];
-    attachable(anchor,spin,orient,d=11,l=12,cp=[0,0,3.5],anchors=anchors) {
-        color("#6ba") xscale(right?-1:1) difference() {
+module gripper_pivot_gear(anchor=BOT,spin=0,orient=UP) {
+    attachable(anchor,spin,orient,d=15,l=jaw_t+0.5,cp=[0,0,(jaw_t-0.5)/2]) {
+        color("#ddd") difference() {
             union() {
-                hull() {
-                    cyl(d=11,h=pad);
-                    move([pivot_x,finger_l])
-                        cuboid([3,pad,pad],rounding=1.5,edges=LEFT+BACK,anchor=RIGHT);
+                gripper_teeth();
+                down(0.5) tube(or=6,ir=6-1.5,h=0.5,chamfer1=0.5,anchor=BOT);
+            }
+            down(ep) cyl(d=3+$slop*2,h=jaw_t+ep*2,anchor=BOT);
+        }
+        children();
+    }
+}
+// !gripper_pivot_gear();
+
+// Upper pivot at the origin, fingers along +X; horn=true mounts the other jaw to the servo and idler.
+module gripper_jaw(horn=false,anchor="pivot",spin=0,orient=UP) {
+    span=23+wall*4+$slop*4;
+    gap=wall*2+$slop*2-2.5;
+    arm_w=wall*2;
+    root_l=sqrt(10*10+9.5*9.5)+$slop+arm_w/2; // Motor corner sweep plus clearance.
+    tip_y=(15-arm_w)/2*(horn?-1:1);
+    r=horn?9:grip_mod*(grip_teeth+2)/2;
+    size=[finger_l+pad/2+r,r*2,span+2*jaw_t+1];
+    anchors=[
+        named_anchor("pivot",[0,0,0]),
+        if (horn) named_anchor("horn",[0,0,0.5-gap],DOWN),
+        if (horn) named_anchor("screw",[0,0,0.5-gap-1.65]),
+        if (horn) named_anchor("idler_screws",[0,0,-span+gap-3.5],DOWN)
+    ];
+    attachable(anchor,spin,orient,size=size,cp=[(finger_l+pad/2-r)/2,0,-span/2],anchors=anchors) {
+        color("#ddd") difference() {
+            union() {
+                if (horn) {
+                    down(gap-0.5) gripper_horn_gear();
+                    down(span+jaw_t+0.5) cyl(d=16,h=gap+jaw_t,anchor=BOT);
+                } else {
+                    gripper_pivot_gear(spin=180+180/grip_teeth);
+                    down(span) xrot(180) {
+                        up(0.5) cyl(d=12-$slop*2,h=jaw_t,anchor=BOT);
+                        tube(or=6-$slop,ir=4.5,h=0.5,chamfer1=0.5,anchor=BOT);
+                    }
                 }
-                up(3.5) cyl(d=11,h=12);
-                up(3.5) zrot(right?180/14:0) intersection() {
-                    spur_gear(mod=1,teeth=14,thickness=12,backlash=0.1,gear_spin=-90);
-                    zrot(-900/14) pie_slice(r=9,h=12,ang=1080/14,anchor=CENTER);
+                down(span/2) zflip_copy() up(span/2+0.5) right(root_l/2)
+                    cuboid([root_l-arm_w,arm_w,jaw_t],anchor=BOT);
+                right(root_l) down(span/2)
+                    cuboid([arm_w,arm_w,span+2*jaw_t+1],rounding=arm_w-1,edges=[TOP+RIGHT,BOT+RIGHT]);
+                down(span/2) hull() {
+                    right(root_l) cuboid([arm_w,arm_w,span/2]);
+                    right(finger_l) back(tip_y) {
+                        ycyl(d=pad,h=arm_w);
+                        cuboid([pad,arm_w,pad],anchor=RIGHT);
+                    }
                 }
             }
-            up(3.5) cyl(d=(7+$slop/2)/cos(30),h=12+ep*2,$fn=6); // snug on the shaft
-            up(6) zrot(150) right(5.5+ep) {
-                xcyl(d=2+$slop*2,h=3,anchor=RIGHT);
-                xcyl(d=4+$slop*2,h=motor_recess+ep,anchor=RIGHT);
-            }
-        }
-        children();
-    }
-}
-// !gripper_finger(); // print
-// !gripper_finger(right=true); // print
-
-// Hex shaft a finger locks onto: same origin as the finger, pushed in from the horn side.
-// drive=true adds the sector gear the pinion turns, drawn for the left finger.
-module gripper_shaft(drive=false,anchor=CENTER,spin=0,orient=UP) {
-    t=23/2+$slop+wall;
-    to_horn=atan2(-pivot_y,pivot_x);
-    attachable(anchor,spin,orient,d=9,l=t*2) {
-        color("#ccc") difference() {
-            union() {
-                down(t) cyl(d=7-$slop,h=t,anchor=BOT);
-                down(2.5) cyl(d=7/cos(30),h=12,$fn=6,anchor=BOT);
-                up(9.5) cyl(d=9-$slop,h=drive?11.5:4.2,anchor=BOT);
-                // A gap faces the horn when closed; three teeth carry it past 40 degrees.
-                if (drive) up(15.1) intersection() {
-                    spur_gear(mod=1.5,teeth=12,thickness=5.9,backlash=0.1,
-                        gear_spin=to_horn-105,anchor=BOT);
-                    zrot(to_horn-60) pie_slice(r=12,h=5.9,ang=90,anchor=BOT);
+            if (horn) {
+                down(gap-0.5) horn_insert_neg();
+                down(span+jaw_t+0.5+ep) {
+                    cyl(d=6+$slop*2,h=gap+jaw_t+ep*2,anchor=BOT);
+                    zrot_copies(n=4) right(6) {
+                        cyl(d=2+$slop*2,h=gap+jaw_t+ep*2,anchor=BOT);
+                        // Leave 3 mm under the screw heads, regardless of jaw thickness.
+                        cyl(d=4+$slop*2,h=gap+jaw_t-3+ep,anchor=BOT);
+                        if ($idx>0) cuboid([4+$slop*2,4+$slop*2,gap+jaw_t-3+ep],anchor=BOT+LEFT);
+                    }
                 }
+            } else down(span/2) zflip_copy() {
+                up(span/2-ep) cyl(d=3+$slop*2,h=jaw_t+0.5+ep*2,anchor=BOT);
+                up(span/2+jaw_t+0.5+ep)
+                    cyl(d=(5.5+$slop*2)/cos(30),h=grip_nut_recess+ep,$fn=6,anchor=TOP);
             }
-            up(6) zrot(150) xcyl(d=1.6,h=9);
         }
         children();
     }
 }
-// !xrot(180) gripper_shaft(drive=true); // print
-// !xrot(180) gripper_shaft(); // print
+// !yrot(90) gripper_jaw(anchor=RIGHT); // print
+// !yrot(90) gripper_jaw(horn=true,anchor=RIGHT); // print
 
-// Horn gear, 1:1 with the drive shaft. A tooth faces the left pivot at drive=0.
-module gripper_pinion(anchor=BOT,spin=0,orient=UP) {
-    attachable(anchor,spin,orient,d=18,l=6.5,cp=[0,0,3.25]) {
-        color("#ccc") difference() {
-            union() {
-                cyl(d=16,h=0.6+ep,anchor=BOT); // lifts the teeth over the palm screws
-                up(0.6) spur_gear(mod=1.5,teeth=12,thickness=5.9,backlash=0.1,
-                    gear_spin=atan2(pivot_y,-pivot_x)-90,anchor=BOT);
-            }
-            zrot_copies(n=4) right(6) {
-                down(ep) cyl(d=2+$slop*2,h=6.5+ep*2,anchor=BOT);
-                up(5) cyl(d=4+$slop*2,h=1.5+ep,anchor=BOT);
-            }
-        }
-        children();
-    }
-}
-// !xrot(180) gripper_pinion(anchor=TOP); // print
+finger_l=35; // pivot to pad centre
+pad=5; // gripper pad diameter
 
 module l4(anchor="horn",spin=0,orient=UP) {
     xy=20*2-0.6;
@@ -725,11 +767,18 @@ module l4(anchor="horn",spin=0,orient=UP) {
 // zrot(-$t*360)
 // xview(true,xray=false)
 
-// pose=[sin($t*360)*60,sin($t*360)*90+25,-sin($t*360)*60+(90-35)];
-// pose=[0,115/*-69.25,115*/,-(115-90)/*109*/,0];
-pose=[0,45,45,0];
-// grip=17.5-17.5*cos($t*360);
-grip=15; // finger opening from closed, degrees; 0 to 35 in use
+// Degrees: base,shoulder,elbow,forearm roll,wrist bend,wrist twist,jaws (-5–130).
+// pose=[0,45,114,0,20,0,5];
+pose=[0,45,45,0,0,0,0];
+
+// pose=[30*sin($t*360),45+20*sin($t*360),45-20*sin($t*360),30*sin($t*360),20*sin($t*360),30*sin($t*360),62.5-67.5*cos($t*360)];
+// Wrist showcase, a quarter of $t each: jaws, bend, twist, then all three together.
+// sin^3 starts and stops each sweep at rest, so the quarters join without a jerk.
+// q=floor($t*4); a=($t*4-q)*360;
+// pose=[0,45,45,0,
+//     q==1||q==3?30*sin(a)^3:0,
+//     q==2||q==3?90*sin(a)^3:0,
+//     q==0||q==3?65-65*cos(a):0];
 
 // up(115) zview(true,xray=true) down(115)
 // yview()
@@ -776,7 +825,7 @@ base(anchor=BOT) {
                             color("#888") screw("M2",l=8,head="pan",drive="phillips",thread=false,
                                 atype="head",anchor=BOT,orient=DOWN);
                         attach("motor") xl330(spin=270,drive=pose[3])
-                        attach("horn") wrist(shaft_l=9,servo_mount_l=4);
+                        attach("horn") wrist(shaft_l=12+$slop,servo_mount_l=6); // clears pivot screw tips
                     }
             }
         }
