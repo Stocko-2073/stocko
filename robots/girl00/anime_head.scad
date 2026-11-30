@@ -1,0 +1,514 @@
+include <BOSL2/std.scad>
+$fn=0;$fa=1;$fs=$preview?0.5:0.25;ep=0.01;$slop=0.2;
+
+// Chin-to-crown height in mm with cranial_height at 1
+head_height=100;       // [60:1:160]
+// Overall width scale of the head and bust
+head_width=1;          // [0.86:0.01:1.16]
+// Skull width above the temples, relative to the current head width
+cranial_width=0.95;       // [0.86:0.01:1.20]
+// Height from the widest ring of the reference skull to the crown
+cranial_height=0.9;      // [0.75:0.01:1.30]
+// Front-to-back scale of the head and bust
+cranial_depth=1;       // [0.86:0.01:1.14]
+// Chin-to-eye distance relative to Head 4
+face_length=1;         // [0.76:0.01:1.20]
+// Higher values draw in the jaw and narrow the chin
+jaw_taper=-0.3;           // [-1:0.05:1]
+// Profile angle offset in degrees. Positive raises the rear jaw below the ear.
+jaw_sweep=3;           // [-10:1:10]
+// Bend of the jaw edge in profile. At 0 it rises near the chin, at 1 it stays low until near the ear.
+jaw_curve=0.5;           // [0:0.05:1]
+// Soft tissue between the chin and throat. Higher values fill the hollow under the jaw.
+under_chin_fullness=0; // [-1:0.05:1]
+// Forward reach of the chin at 100 mm head height (mm)
+chin_projection=0;    // [-3:0.25:3]
+// Higher values widen the cheekbones
+cheek_fullness=0;      // [-1:0.05:1]
+// Neck breadth below the jaw at fixed shoulder width
+neck_width=1;          // [0.80:0.01:1.15]
+// Overall eye scale, including globe and lids
+eye_size=1;            // [0.78:0.02:1.30]
+// Iris diameter at the chosen eye width
+iris_size=1;           // [0.70:0.05:1.25]
+// Depth of the globe in its orbit at 100 mm head height (mm)
+eye_setback=0;         // [-1.0:0.1:1.2]
+eye_spacing=1;         // [0.87:0.01:1.13]
+// Aperture height at a given eye size
+eye_opening=1;         // [0.62:0.02:1.26]
+// Outer corner angle in frontal view (degrees)
+eye_tilt=17;           // [-10:1:25]
+// Fullness of the lid where it rolls over the eye
+lid_fullness=1;        // [0.65:0.05:1.35]
+nose_projection=1;     // [0.55:0.05:1.50]
+// Prominence of the bridge at the chosen nose projection
+nose_bridge=1;         // [0.65:0.05:1.35]
+// Depth of the paired nostril pits. 0 leaves the nose wings smooth.
+nostril_depth=0;       // [0:0.05:1.50]
+mouth_width=1;         // [0.75:0.05:1.50]
+// Vertical scale of both lips around the mouth opening. 0.5 gives half-height lips.
+mouth_height=0.7;        // [0.25:0.05:1.50]
+// How far the lips project from the face
+lip_fullness=0.3;        // [0.20:0.05:1.40]
+// Vertical separation of the lips at the center at 100 mm head height (mm)
+mouth_opening=1;       // [0:0.25:2.5]
+// Height of the mouth corners relative to the middle at 100 mm scale
+mouth_curve=0.25;      // [-1.5:0.25:2.5]
+ear_size=1;            // [0.80:0.01:1.25]
+// Angle from the original ear position in degrees. Negative tucks the ears in, positive flares them out.
+ear_angle=-10;           // [-20:1:30]
+// Depth of the ear bowl and height of its inner folds. 0 gives a plain outer ear.
+ear_relief=0.5;          // [0:0.05:1.50]
+// Earlobe shape. -1 blends into the cheek, 0 keeps the original, and 1 gives a rounded free lobe.
+earlobe_shape=1;       // [-1:0.05:1]
+// Shift the ears up or down relative to the eyes at 100 mm head height (mm)
+ear_height=0;          // [-4:0.25:4]
+
+eye_x=16.24*eye_spacing;
+eye_z=39.16*face_length;
+eye_w=15.6*eye_size;
+eye_h=8.8*eye_size*eye_opening;
+lip_z=13.8*face_length;
+lip_w=12*mouth_width;
+vault_z=60*face_length;
+vault_radius=35.6*cranial_width;
+crown_z=vault_z+(100-vault_z)*cranial_height;
+
+// Each station gives Z, half-width, foremost Y, Y at widest point and hindmost Y.
+// The receding jaw underside and the occiput have different slopes in profile.
+levels=[
+    [0,0.1,-29.58,-29.48,-29.38],
+    [0.10,1.30,-31.60,-29.46,-29.05],
+    [0.35,2.57,-32.29,-29.35,-27.91],
+    [0.75,3.90,-32.82,-29.17,-26.45],
+    [1.50,5.63,-33.45,-28.80,-24.10],
+    [3.3,9.05,-34.4,-27.6,-17.7],
+    [8,16.5,-36.1,-23.0,-2.0],
+    [14,22.8,-37.6,-15.4,16.7],
+    [20,26.6,-38.35,-9.1,28.2],
+    [25,28.6,-38.05,-4.7,32.5],
+    [32,29.9,-36.35,-1.7,36.8],
+    [38,30.7,-35.55,0.6,40.5],
+    [45,32.5,-37.1,1.6,42.9],
+    [52,34.5,-39.5,3.2,44.0],
+    [60,35.6,-39.8,3.35,44.4]
+];
+
+// Monotone cubic interpolation keeps a wide cheek or pointed chin from
+// overshooting its silhouette. The tangent vanishes where a profile turns.
+function contour_slope(a,b,c,k)=let(
+    l=(b[k]-a[k])/(b[0]-a[0]),r=(c[k]-b[k])/(c[0]-b[0]))
+    l*r<=0 ? 0 : 2*l*r/(l+r);
+function contour(table,z)=let(
+    i=constrain(len([for (p=table) if (p[0]<=z) 1])-1,0,len(table)-2),
+    b=table[i],c=table[i+1],dz=c[0]-b[0],t=constrain((z-b[0])/dz,0,1))
+    [for (k=[1:len(b)-1]) let(
+        l=i==0 ? (c[k]-b[k])/dz : contour_slope(table[i-1],b,c,k),
+        r=i+2==len(table) ? 0 : contour_slope(b,c,table[i+2],k))
+        lerp(b[k],c[k],t*t*(3-2*t))+dz*t*(1-t)*((1-t)*l-t*r)];
+
+// The two half ellipses meet at the side meridian. Their independent depths
+// put the widest part of the jaw farther forward than the widest part of the vault.
+face_levels=[for (p=levels) let(z=p[0],chin=chin_projection*(1-ease(z/17)),
+    jaw=4.5*(1-exp(-z/4))*bump((z-12)/12.7)*(1-ease((z-26)/10)),
+    cheek=2.65*bump((z-28)/15)*ease(z/12)*(1-ease((z-41)/17)))
+    [z,p[1]-jaw_taper*jaw+cheek_fullness*cheek,p[2]-chin,p[3]-chin,p[4]-chin]];
+// The rear jaw guide sits 20 mm above the chin, directly below the ear.
+// Measure its angle in profile after applying face length and cranial depth.
+ear_yz=[6.8,35*face_length+ear_height];
+jaw_run=(ear_yz.x-face_levels[0][3])*cranial_depth;
+jaw_angle=atan2(20*face_length,jaw_run);
+rear_jaw_h=jaw_sweep==0?20:jaw_run*tan(jaw_angle+jaw_sweep)/face_length;
+function mandible_h(h)=let(weight=h<rear_jaw_h ? ease(h/rear_jaw_h) :
+    1-ease((h-rear_jaw_h)/(48-rear_jaw_h))) h+(20-rear_jaw_h)*weight;
+// The side follows the jaw guide. The back shares half the change in depth
+// to round the transition into the occiput. Skull width blends in above the eyes.
+function swept_section(h,swept)=let(s=contour(face_levels,h),j=swept?mandible_h(h):h,
+    side=j==h?s:contour(face_levels,j),width=lerp(1,cranial_width,ease((h-40)/20)))
+    [side[0]*width,s[1],side[2],(s[3]+side[3])/2];
+// A bowed jaw carries the breadth of a higher section down and back. The bend
+// vanishes at both ends of the sweep, leaving the chin point and ear station fixed.
+function head_section(h,swept=true)=let(s=swept_section(h,swept),u=h/rear_jaw_h)
+    !swept || jaw_curve==0 || u<=0 || u>=1 ? s :
+    let(bend=jaw_curve*u*(pow(1.008/(u+0.008),0.73)-1)*(1-u),
+        side=swept_section(h+1.4*rear_jaw_h*bend,true),
+        setback=0.4*(ear_yz.x-face_levels[0][3])*bend)
+    [lerp(s[0],side[0],0.5),s[1],side[2]+setback,lerp(s[3],side[3],0.55)];
+function forehead_round(z)=lookup(z,[[6,0],[14,0.03],[24,0.16],[34,0.19]]);
+function face_arc(s,u,z)=let(x=abs(u*s[0]),
+    orbit=0.85*bump((x-eye_x+6)/9)*bump((z-30)/6.8)
+        +bump((x-eye_x+4)/8.3)*bump((z-47.5)/6)
+        -0.75*bump((x-eye_x-8)/5.8)*bump((z-42)/5.8)
+        -1.16*bump(x/7.6)*bump((z-44.2)/6.1)
+        +0.64*bump((x-eye_x+3.8)/5.3)*bump((z-45.8)/4.8))
+    s[2]-(s[2]-s[1])*sqrt(max(0,1-u*u))*(1+forehead_round(z)*u*u)
+        +(orbit-muzzle(x,z)-1.25*cheek_fullness*bump((x-18)/8.5)*bump((z-25)/9))*pow(1-u*u,2);
+function front_y(x,z)=let(h=z/face_length,s=head_section(h))
+    face_arc(s,x/s[0],h);
+
+module oval(r) {
+    scale(r/r.y) sphere(r=r.y);
+}
+
+// Convex transverse sections carry the flatter frontal plane around to the
+// temple. Latitudes above the ears close the vault with the same curve.
+module transverse_slice(s,z,h,top) {
+    n=ceil(180/max($fa,$fs*180/(PI*35.6)));
+    outline=[for (i=[0:2*n-1]) let(a=i*180/n,u=sin(a))
+        [s[0]*u,cos(a)>=0 ? face_arc(s,u,h)-s[2] : -(s[3]-s[2])*cos(a)]];
+    translate([0,s[2],z]) scale([1,1,top?-1:1])
+        linear_extrude(height=ep,scale=0) polygon(outline);
+}
+
+module head_blank() {
+    zs=[for (i=[0:len(levels)-2]) let(h=levels[i][0],next=levels[i+1][0],
+        steps=jaw_curve>0 && h<1.5 ? max(4,ceil((next-h)/0.15)) : ceil(next-h))
+        each lerpn(h,next,steps,false)];
+    lower=[for (z=zs) [head_section(z),z*face_length,z]];
+    dome=[for (a=[0:3:87]) let(r=cos(a),z=60+40*sin(a),
+        f=3.35-43.43*sqrt(1-pow((z-55)/45,2)),
+        b=3.35+41.06*sqrt(1-pow((z-59)/41,2)))
+        [[vault_radius*r,f,3.35,b],vault_z+(crown_z-vault_z)*sin(a),z]];
+    rings=concat(lower,dome);
+    for (i=[0:len(rings)-2]) hull()
+        for (j=[i,i+1]) let(v=rings[j]) transverse_slice(v[0],v[1],v[2],j==i+1);
+    hull() {
+        v=last(rings);
+        transverse_slice(v[0],v[1],v[2],false);
+        translate([0,3.35,crown_z-ep]) cylinder(r1=ep,r2=0,h=ep);
+    }
+}
+
+// The anterior neck turns under the chin before the posterior neck reaches
+// the skull. A large ellipsoid trims the shoulder hem at the base.
+neck_profile=[[-48,62,-28,5,38],[-42,56,-22,7.3,36.6],[-35,45.4,-16.2,9.4,35],
+    [-25,29,-10.2,9.9,30],[-17,19.2,-9.2,8.3,25.7],[-9,15.2,-9.8,5.5,22.3],
+    [-3,14.5,-11.1,3.8,20.8],[0,14.6,-12.2,3.9,20.5],[3.5,15,-15.2,4.0,20.75],
+    [5,15.3,-17.1,4,20.9],[7,15.9,-22.5,4.4,21.3],[10,17.45,-28.5,4.2,22.05],
+    [14,20.3,-31.0,3.3,23.8],[20,25.0,-32.0,0.5,27.4],[28,27,-32.0,0.5,31.5]];
+// The upper neck follows a raised jaw. A lowered jaw can overlap its existing flare.
+function neck_section(h)=let(j=min(h,mandible_h(h)),s=contour(neck_profile,j),
+    nape=j==h?s[3]:contour(neck_profile,h)[3],
+    jaw=jaw_taper*lookup(j,[[3,0],[11,1.6],[18,2.1],[26,1]]),
+    blend=ease((j+40)/21)*(1-ease((j-6)/22)),
+    hollow=max(0,s[1]-face_levels[0][3]),
+    pad=under_chin_fullness*(under_chin_fullness<0?0.24:0.50)*hollow
+        *ease((h+18)/19)*(1-ease((j-4)/10)))
+    [(s[0]-jaw)*lerp(1,neck_width,blend),s[1]-pad,s[2],nape];
+module neck(base_z) {
+    hs=[for (h=[floor(base_z)-1:0.8:28.7+max(0,rear_jaw_h-20)]) h];
+    rings=[for (h=hs) [neck_section(h),h>0?h*face_length:h]];
+    intersection() {
+        union() for (i=[0:len(rings)-2]) hull()
+            for (j=[i,i+1]) let(s=rings[j][0])
+                translate([0,s[2],rings[j][1]]) scale([1,1,j==i?1:-1])
+                linear_extrude(height=ep,scale=0) union()
+                for (side=[-1,1]) intersection() {
+                    scale([s[0],side<0?s[2]-s[1]:s[3]-s[2]]/32) circle(r=32);
+                    move([-65,side<0?-45:0]) square([130,45]);
+                }
+        up(-45.5+96-1.9) oval([96,154,96]);
+        up(base_z) cuboid([180,100,155],anchor=BOT);
+    }
+}
+
+// Roll a fillet around the intersection of the neck and mandible. Each radial
+// cubic leaves the neck along its tangent and arrives tangent to the underside.
+function neck_xy(a,h)=let(s=neck_section(h))
+    [s[0]*sin(a),s[2]-(cos(a)>0?s[2]-s[1]:s[3]-s[2])*cos(a)];
+function inside_jaw(p,h)=let(s=head_section(h),u=abs(p.x)/s[0])
+    u<1 && p.y>=face_arc(s,u,h) && p.y<=s[2]+(s[3]-s[2])*sqrt(1-u*u);
+function jaw_floor(p,lo=0,hi=44)=hi-lo<0.015 ? (lo+hi)/2 :
+    let(h=(lo+hi)/2) inside_jaw(p,h)?jaw_floor(p,lo,h):jaw_floor(p,h,hi);
+function neck_join(a,lo=0,hi=34)=hi-lo<0.015 ? (lo+hi)/2 :
+    let(h=(lo+hi)/2) inside_jaw(neck_xy(a,h),h)?neck_join(a,lo,h):neck_join(a,h,hi);
+function throat_fillet(a)=let(h=neck_join(a),dir=[sin(a),-cos(a)],
+    // Narrow the blend beside a bowed jaw so the throat meets its steeper turn below the ear.
+    w=(2.4+3.3*pow((1+cos(a))/2,1.5))*(1-0.70*jaw_curve*pow(abs(sin(a)),3)),
+    pad=3.6*max(0,under_chin_fullness)*max(0,cos(a)),
+    start=h-(w+pad),reach=w+pad*abs(sin(a)),end=neck_xy(a,h)+reach*dir,
+    z=jaw_floor(end),near=jaw_floor(end-0.35*dir),
+    p=[each neck_xy(a,start)-0.06*dir,start],
+    q=[each end,z+0.08+0.04*jaw_curve],
+    neck_tan=[each (neck_xy(a,start+0.2)-neck_xy(a,start-0.2))/0.4,1],
+    jaw_tan=[each dir,(z-near)/0.35])
+    [p,p+0.56*(w+pad)*neck_tan,q-0.56*reach*jaw_tan,q];
+module throat() {
+    sections=[for (a=[0:4:356]) [throat_fillet(a),max(0,cos(a))]];
+    // The pad hangs lowest between its two attachments and fades towards the ears.
+    rings=[for (t=lerpn(0,1,10)) [for (section=sections) let(p=bezier_points(section[0],t),
+        sag=1.65*max(0,under_chin_fullness)*pow(section[1]*4*t*(1-t),2))
+        [p.x,p.y,(p.z>0?p.z*face_length:p.z)-sag]]];
+    skin(concat([[for (p=rings[0]) [p.x*0.45,4+(p.y-4)*0.45,p.z]]],rings,
+        [[for (p=last(rings)) [p.x*0.75,4+(p.y-4)*0.75,34*face_length]]]),slices=0);
+}
+
+// Carry the same 2D profile between parallel planes. Each end specifies
+// [height, lateral offset, depth offset, lateral scale, depth scale].
+module tapered_span(a,b) {
+    h=b[0]-a[0];
+    translate([a[1],a[2],a[0]])
+        multmatrix([[1,0,(b[1]-a[1])/h,0],[0,1,(b[2]-a[2])/h,0],
+            [0,0,1,0],[0,0,0,1]])
+        linear_extrude(height=h,slices=1,scale=[b[3]/a[3],b[4]/a[4]])
+        scale([a[3],a[4]]) children();
+}
+
+// The nose is a transverse solid loft. Separate bridge, tip and wing widths
+// let a low bridge keep a rounded tip. The outside of each section beds into the cheek.
+function bump(t)=exp(-t*t);
+function nose_rise(x,h)=nose_projection*(
+    nose_bridge*2.6*bump((h-30)/8.4)*bump(x/(4.4+0.09*max(0,h-26)))+
+    3.6*bump((h-26)/3.05)*exp(-pow(abs(x)/3.12,2.7))+
+    1.45*bump((abs(x)-2.9)/1.55)*bump((h-24.25)/1.55)+
+    0.78*bump(x/1.35)*bump((h-22.7)/1.65));
+function muzzle(x,h)=1.80*bump(x/(lip_w*0.68))*bump((h-18.3)/7.7);
+function midface_y(x,z)=front_y(x,z)-nose_rise(x,z/face_length);
+module nose() {
+    xs=lerpn(-12,12,48);
+    hs=concat(lerpn(15,20,5,false),lerpn(20,30,24,false),lerpn(30,49,15));
+    skin([for (h=hs) let(z=h*face_length) concat(
+        [for (x=xs) [x,midface_y(x,z)+0.025,z]],
+        [for (x=reverse(xs)) [x,front_y(x,z)+1.2,z]])],slices=0);
+}
+
+// A rounded die cuts a shallow nostril in the underside of each wing.
+// Its axis follows the local skin so the rim tapers away around the pit.
+module nostril() {
+    x=2.05;
+    z=22.85*face_length;
+    dx=(midface_y(x+0.12,z)-midface_y(x-0.12,z))/0.24;
+    dz=(midface_y(x,z+0.12)-midface_y(x,z-0.12))/0.24;
+    translate([x,midface_y(x,z)+lerp(0.025,-0.06,min(1,nostril_depth)),z])
+        multmatrix([[1,0,0,0],[dx,1,dz,0],[0,0,1,0],[0,0,0,1]])
+        scale([0.86,nose_projection,0.55*face_length]) xrot(-90) rotate_extrude()
+        polygon(concat([[0,-3],[2.6,-3]],[for (i=[26:-1:0])
+            [i/10,0.92*nostril_depth*bump(i/10)-0.09*pow(i/10,3)]]));
+}
+
+// Two cubic spans on each lid preserve distinct inner and outer corners.
+upper_arc=[[-0.5,-0.278],[-0.394,0.205],[-0.236,0.527],[-0.015,0.569],
+    [0.160,0.606],[0.412,0.481],[0.5,0.278]];
+lower_arc=[[-0.5,-0.278],[-0.355,-0.306],[-0.195,-0.442],[-0.035,-0.437],
+    [0.238,-0.443],[0.493,-0.110],[0.5,0.278]];
+function lid_pt(t,upper)=let(arc=upper?upper_arc:lower_arc,i=t<0.5?0:3,
+    p=bezier_points(select(arc,i,i+3),2*t-i/3))
+    [eye_x+p.x*eye_w,eye_z+(p.y-0.556*p.x)*eye_h+p.x*eye_w*tan(eye_tilt)*head_width];
+
+// An oblique ellipsoid recedes sharply at the outer corner of the aperture.
+eye_radii=eye_w*[1.58,1.53,2.24];
+eye_cx=eye_x-1.025*eye_w;
+eye_cz=eye_z+0.74*eye_size;
+eye_cy=front_y(eye_x,eye_z)+1.65+eye_setback+eye_radii.y*sqrt(1-pow((eye_x-eye_cx)/eye_radii.x,2));
+function globe_y(x,z)=eye_cy-0.315*(x-eye_x)-eye_radii.y*
+    sqrt(max(0,1-pow((x-eye_cx)/eye_radii.x,2)-pow((z-eye_cz)/eye_radii.z,2)));
+module globe() {
+    translate([eye_x,eye_cy,eye_cz])
+        multmatrix([[1,0,0,0],[-0.315,1,0,0],[0,0,1,0],[0,0,0,1]])
+        left(eye_x-eye_cx) oval(eye_radii);
+}
+function ease(t)=let(v=constrain(t,0,1)) v*v*(3-2*v);
+
+// The limbus seats on the globe. Inner sections tip towards the viewer,
+// fading to the tangent of the globe at the rim.
+iris_r=0.313*eye_w*iris_size;
+iris_x=eye_x-0.25*eye_size;
+iris_z=eye_z+0.82*eye_size;
+function cornea_y(x,z,u)=globe_y(x,z)-0.18*(1-ease((u-0.94)/0.10))+
+    (-0.31*(x-iris_x)+0.08*(z-iris_z))*(1-ease((u-0.2)/0.85));
+function eye_surface(x,z)=let(u=norm([(x-iris_x)/iris_r,(z-iris_z)/(1.035*iris_r)]))
+    cornea_y(x,z,u);
+
+// Draw the orbital fold out from the wet margin to the cheek and brow.
+// The upper fold is deeper towards the temple. The lower rim has a shorter roll.
+lid_samples=concat([for (i=[0:31]) [i/32,true]],[for (i=[32:-1:1]) [i/32,false]]);
+function orbit_xz(q,d)=let(t=q[0],sg=q[1]?1:-1,h=sin(180*t),side=-cos(180*t),
+    rim=lid_pt(t,q[1]),dz=sg*h+0.14*side,
+    room=side<0?rim.x-0.4:0.98*head_section((rim.y+7.2*dz)/face_length)[0]-rim.x)
+    rim+d*[side*constrain(room/max(0.01,7.2*abs(side)),0.08,1),dz];
+function orbit_point(q,d)=let(p=orbit_xz(q,d),rim=lid_pt(q[0],q[1]),
+    across=sin(180*q[0]),upper=q[1]?sin(90*min(1,across/0.78)):0,turn=ease(q[0]),
+    t=constrain(d/(3.65+across*(q[1]?2.8:1.55)),0,1),
+    weight=pow(1-t,2)*(1+0.45*t),
+    delta=p-rim,dx=rim.x-eye_x+0.62*eye_w,dz=rim.y-eye_cz,
+    slope=0.96*(dx*delta.x+dz*delta.y)/sqrt(max(1,pow(1.32*eye_w,2)-dx*dx-dz*dz)),
+    roll=lid_fullness*(0.31+upper*0.62+turn*(0.35+1.45*upper))*(1-exp(-d/0.20))*
+        bump((d-0.50-upper*(0.30+0.48*turn))/(1.0+upper*0.73)),
+    crease=upper*(0.24+0.47*turn)*bump((d-2.05-0.86*turn)/0.81),
+    y=lerp(midface_y(p.x,p.y),eye_surface(rim.x,rim.y)+0.45*slope,weight))
+    [p.x,y+(1-ease((t-0.58)/0.42))*(crease-roll),p.y];
+
+module socket_cut() {
+    samples=concat([for (i=[0:44]) [(i+0.5)/45,true]],[for (i=[44:-1:0]) [(i+0.5)/45,false]]);
+    back(5) xrot(90) linear_extrude(height=78)
+        offset(delta=ep) polygon([for (q=samples) orbit_xz(q,6.35)]);
+}
+
+module orbital_lids() {
+    ds=[0,0.12,0.28,0.50,0.78,1.1,1.5,2.0,2.55,3.2,4.0,5.0,6.0,6.5,7.2];
+    rings=[for (d=ds) [for (q=lid_samples) let(p=orbit_point(q,d))
+        p+[0,0.24*ease((d-6.25)/0.95),0]]];
+    // Sink both walls into the backing solid. The globe meets the return at the wet margin.
+    skin(concat(rings,[[for (p=last(rings)) [p.x,7,p.z]],
+        [for (p=rings[0]) [p.x,7,p.z]]]),slices=0,closed=true);
+}
+
+module iris_bore() {
+    translate([iris_x,-30,iris_z]) scale([1,1,1.035]) ycyl(r=iris_r*1.055,h=48);
+}
+module iris() {
+    us=[0.015,0.25,0.45,0.65,0.80,0.90,0.94,0.98,1.02,1.06,1.065];
+    skin(concat([for (u=us) [for (a=[0:5:355]) let(x=iris_x+iris_r*u*cos(a),
+        z=iris_z+iris_r*1.035*u*sin(a)) [x,cornea_y(x,z,u),z]]],
+        [[for (a=[0:5:355]) [iris_x+iris_r*1.065*cos(a),0,iris_z+iris_r*1.035*1.065*sin(a)]]]),
+        slices=0);
+}
+module fitted_eye() {
+    intersection() {
+        back(8) xrot(90) linear_extrude(height=78)
+            offset(delta=0.12) polygon([for (q=lid_samples) lid_pt(q[0],q[1])]);
+        union() {
+            difference() {
+                union() {
+                    globe();
+                    translate([eye_x,eye_cy,eye_cz]) cuboid([eye_w*2,45,eye_h*2.5],anchor=FWD);
+                }
+                iris_bore();
+            }
+            iris();
+        }
+    }
+}
+
+function lip_line(t)=lip_z+0.14+mouth_curve*t*t-0.55*(1-bump(t/0.36));
+
+// A sagittal lip section wraps over the muzzle. Its height and relief fade
+// independently towards the corners, so a broad mouth can keep fine lips.
+module lips() {
+    section=[[-5.5,-0.15],[-4.85,0.09],[-3.95,0.73],[-3.33,1.64],[-2.86,1.95],
+        [-2.33,1.84],[-1.57,1.54],[-0.90,1.23],[-0.42,0.78],[0,0.29],
+        [0.55,1.05],[1.55,1.54],[2.10,1.45],[2.85,0.97],[3.5,0.53],
+        [4.2,0.15],[4.85,-0.05],[5.25,-0.13]];
+    vs=[for (i=[0:len(section)-2]) each lerpn(section[i][0],section[i+1][0],3,false),
+        last(section)[0]];
+    rings=[for (t=lerpn(-1.10,1.10,54)) let(x=t*lip_w/2,
+        height=mouth_height*(1-0.62*min(1,t*t)),gap=mouth_opening*(1-min(1,t*t))/2) concat(
+        [for (v=vs) let(z=lip_line(t)+v*height+sign(v)*gap,
+            fullness=exp(-pow(abs(t)/(v<0?0.60:0.66),v<0?2.6:2.15)))
+            [x,midface_y(x,z)+0.04-contour(section,v)[0]*fullness*lip_fullness,z]],
+        [for (v=[last(vs),vs[0]]) let(z=lip_line(t)+v*height+sign(v)*gap)
+            [x,midface_y(x,z)+1.2,z]])];
+    skin(rings,slices=0);
+}
+
+module mouth_gap() {
+    section=concat([[-1,-8],[1,-8]],[for (a=[0:6:180]) [cos(a),sin(a)]]);
+    skin([for (t=lerpn(-1,1,44)) let(x=t*lip_w/2,z=lip_line(t),f=1-t*t)
+        [for (p=section) [x,midface_y(x,z)+p.y*max(ep,2.1*f),
+            z+p.x*max(ep,mouth_opening*f/2)]]],slices=0);
+}
+
+// Sweep a pear-shaped pinna, then turn the helix back into its shallow bowl.
+// Local +X is lateral, +Y runs to the back of the ear.
+function ear_outline(shape)=let(
+    base=[[3.3,-5.8],[0.1,-9.0],[-1.7,-11.5],[-4.8,-12.0],[-5.4,-9.0],[-6.2,-6.0]],
+    tip=shape<0 ? [[2.4,-4.9],[-1.0,-6.5],[-3.2,-7.5],[-5.7,-8.6],[-5.9,-7.2],[-6.2,-5.1]]
+                : [[4.2,-5.5],[3.7,-8.7],[3.2,-11.9],[1.0,-14.7],[-2.1,-13.9],[-8.0,-12.4]],
+    lobe=[for (i=idx(base)) lerp(base[i],tip[i],abs(shape))])
+    bezpath_curve(concat([[0.4,10.9],[4.0,11.7],[8.0,8.5],[7.8,3.0],[7.6,-1.8]],lobe,
+        [[-3.6,-2.7],[-4.2,0.2],[-5.6,3.5],[-6.7,5.2],[-5.3,7.4],[-4.0,9.9],[-2.2,10.8],[0.4,10.9]]),
+        splinesteps=8);
+ear_shell=[[-5.2,0.78],[-2.4,0.92],[-0.5,0.99],[0.8,1.015],
+    [1.55,1.00],[2.12,0.966],[2.53,0.918],[2.78,0.858],[2.87,0.78]];
+module ear_turn(path,shape=earlobe_shape) {
+    outline=ear_outline(shape);
+    multmatrix([[0,0,1,0],[1,0,0,0],[0,1,0,0],[0,0,0,1]])
+        for (i=[0:len(path)-2]) let(a=path[i],b=path[i+1])
+            tapered_span([a.x,0,0,a.y,a.y],[b.x,0,0,b.y,b.y]) polygon(outline);
+}
+
+// Scale the bowl and folds together about the outer face of the ear rim.
+module ear_detail() {
+    if (ear_relief>0) right(last(ear_shell).x*(1-ear_relief)) xscale(ear_relief) children();
+}
+
+function ear_floor(y,z)=let(r=norm([y/7.4,z/10.8]))
+    0.02+2.65*ease((r-0.17)/0.62);
+module ear_ridge(path,width,rise) {
+    pts=bezpath_curve(path,splinesteps=5);
+    ear_detail() for (i=[0:len(pts)-2]) hull() for (j=[i,i+1]) let(p=pts[j],
+        t=j/(len(pts)-1),f=0.26+0.74*pow(sin(180*t),0.62))
+        translate([ear_floor(p.x,p.y)-0.90,p.x,p.y])
+            oval([0.94+rise*f,width*(0.54+0.46*f),width*(0.65+0.35*f)]);
+}
+
+module ear() {
+    z=ear_yz.y;
+    // Keep the bowl above the fleshy pad as the free lobe grows.
+    bowl_shape=earlobe_shape>0?0.35*earlobe_shape:earlobe_shape;
+    // Seat the lobe and the upper rim against the new slope of the side of the head.
+    spread=10*ear_size;
+    shift=[for (dz=[-spread,spread]) let(h=(z+dz)/face_length)
+        head_section(h)[0]-head_section(h,false)[0]];
+    lean=(shift[1]-shift[0])/(2*spread);
+    x=head_section(z/face_length,false)[0]+0.80+mean(shift);
+    seat=skew(sxy=0.59,sxz=0.20+lean,syz=0.16);
+    // Rotate about the tilted front attachment in finished head proportions.
+    sized=scale([head_width,cranial_depth,1])*seat;
+    turn=rot(a=-ear_angle,v=apply(sized,UP),cp=apply(sized,[0,-3.5,0]));
+    pose=ear_angle==0?seat:scale([1/head_width,1/cranial_depth,1])*turn*sized;
+    translate([x,ear_yz.x,z]) scale(ear_size) multmatrix(pose) union() {
+        difference() {
+            ear_turn(ear_shell);
+            ear_detail() ear_turn([[-0.03,0.025],[0.02,0.22],[0.13,0.34],[0.43,0.46],
+                [0.9,0.54],[1.55,0.605],[2.14,0.66],[2.59,0.718],
+                [2.83,0.78],[3.04,0.85],[6.2,0.93]],bowl_shape);
+        }
+        ear_ridge([[-3.9,-4.35],[-2.7,-4.25],[1.1,-3.4],[2.2,-1.4],
+            [3.25,1.2],[0.1,4.0],[-4.6,4.7]],1.12,1.32);
+        ear_ridge([[1.3,2.0],[0.55,4.1],[-0.8,6.25],[-1.7,7.2]],0.90,0.87);
+        ear_ridge([[-4.1,-4.05],[-3.7,-2.8],[-3.75,-0.55],[-4.3,0.4]],0.98,0.77);
+    }
+}
+
+// Front faces -Y. BOT is the flat base. bust=false ends the sculpt at the upper neck.
+// Select a starting face from the OpenSCAD Customizer presets in anime_head.json.
+module anime_head(bust=true,anchor=BOT,spin=0,orient=UP) {
+    base_z=bust?-45.5:-4;
+    s=head_height/100;
+    proportions=s*[head_width,cranial_depth,1];
+    w=max(bust?92.2:77,2*vault_radius);
+    attachable(anchor,spin,orient,size=v_mul(proportions,[w,89,crown_z-base_z]),
+        cp=v_mul(proportions,[0,0,(crown_z+base_z)/2])) {
+        color("#dec9b9") scale(proportions) union() {
+            difference() {
+                union() {
+                    head_blank();
+                    neck(base_z);
+                    throat();
+                    nose();
+                    lips();
+                    xflip_copy() ear();
+                }
+                xflip_copy() {
+                    socket_cut();
+                    if (nostril_depth>0) nostril();
+                }
+                if (mouth_opening>0) mouth_gap();
+                if (!bust && (under_chin_fullness>0 || jaw_curve>0))
+                    up(base_z) cuboid([180,100,40],anchor=TOP);
+            }
+            xflip_copy() {
+                orbital_lids();
+                fitted_eye();
+            }
+        }
+        children();
+    }
+}
+// !anime_head(); // print
+
+// $vpr=[90,0,0];
+// $vpt=[0,0,head_height*0.73];
+// $vpd=head_height*4.6;
+anime_head();
