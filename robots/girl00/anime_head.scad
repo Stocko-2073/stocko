@@ -46,9 +46,9 @@ nose_bridge=1;         // [0.65:0.05:1.35]
 // Depth of the paired nostril pits. 0 leaves the nose wings smooth.
 nostril_depth=0;       // [0:0.05:1.50]
 mouth_width=1;         // [0.75:0.05:1.50]
-// Vertical scale of both lips around the mouth opening. 0.5 gives half-height lips.
+// Vertical scale of both lips around the mouth opening.
 mouth_height=0.7;        // [0.25:0.05:1.50]
-// How far the lips project from the face
+// Fullness of the lips. Higher settings round and thicken both lips around the mouth opening.
 lip_fullness=0.3;        // [0.20:0.05:1.40]
 // Vertical separation of the lips at the center at 100 mm head height (mm)
 mouth_opening=1;       // [0:0.25:2.5]
@@ -74,6 +74,7 @@ eye_w=15.6*eye_size;
 eye_h=8.8*eye_size*eye_opening;
 lip_z=13.8*face_length;
 lip_w=12*mouth_width;
+lip_rounding=ease((lip_fullness-0.45)/0.95);
 vault_z=60*face_length;
 vault_radius=35.6*cranial_width;
 crown_z=vault_z+(100-vault_z)*cranial_height;
@@ -125,11 +126,30 @@ jaw_angle=atan2(20*face_length,jaw_run);
 rear_jaw_h=jaw_sweep==0?20:jaw_run*tan(jaw_angle+jaw_sweep)/face_length;
 function mandible_h(h)=let(weight=h<rear_jaw_h ? ease(h/rear_jaw_h) :
     1-ease((h-rear_jaw_h)/(48-rear_jaw_h))) h+(20-rear_jaw_h)*weight;
+
+function skull_guide(h)=h<60 ? let(s=contour(face_levels,h))
+    [s[0]*lerp(1,cranial_width,ease((h-40)/20)),s[1],s[2],s[3]] :
+    let(t=constrain((h*face_length-vault_z)/(crown_z-vault_z),0,1),z=60+40*t)
+    [vault_radius*sqrt(1-t*t),3.35-43.43*sqrt(1-pow((z-55)/45,2)),3.35,
+        3.35+41.06*sqrt(1-pow((z-59)/41,2))];
+
+// A cubic B-spline carries the temples and occiput across the widest ring.
+// Its guides are spaced in height after applying the face and crown proportions.
+skull_pitch=7;
+skull_guides=[for (h=[0:skull_pitch:crown_z/face_length+2*skull_pitch]) skull_guide(h)];
+function skull_section(h)=let(t=(h*face_length-vault_z)/(crown_z-vault_z),
+    blend=ease((h-14)/14)*(1-ease((t-0.20)/0.32)),s=skull_guide(h))
+    blend==0 ? s : let(q=h/skull_pitch,i=floor(q),u=q-i,v=1-u,
+        weights=[v*v*v,4-6*u*u+3*u*u*u,4-6*v*v+3*v*v*v,u*u*u]/6,
+        scalp=lerp(s,weights*select(skull_guides,i-1,i+2),blend),
+        // The rear curve starts above the nape. The front keeps the cheek and socket guides up to the brow.
+        face=lerp(s,scalp,ease((h-38)/14)))
+    [face[0],face[1],face[2],scalp[3]];
+
 // The side follows the jaw guide. The back shares half the change in depth
-// to round the transition into the occiput. Skull width blends in above the eyes.
-function swept_section(h,swept)=let(s=contour(face_levels,h),j=swept?mandible_h(h):h,
-    side=j==h?s:contour(face_levels,j),width=lerp(1,cranial_width,ease((h-40)/20)))
-    [side[0]*width,s[1],side[2],(s[3]+side[3])/2];
+// to round the transition into the occiput.
+function swept_section(h,swept)=let(s=skull_section(h),j=swept?mandible_h(h):h,
+    side=j==h?s:skull_section(j)) [side[0],s[1],side[2],(s[3]+side[3])/2];
 // A bowed jaw carries the breadth of a higher section down and back. The bend
 // vanishes at both ends of the sweep, leaving the chin point and ear station fixed.
 function head_section(h,swept=true)=let(s=swept_section(h,swept),u=h/rear_jaw_h)
@@ -154,33 +174,24 @@ module oval(r) {
     scale(r/r.y) sphere(r=r.y);
 }
 
-// Convex transverse sections carry the flatter frontal plane around to the
-// temple. Latitudes above the ears close the vault with the same curve.
-module transverse_slice(s,z,h,top) {
-    n=ceil(180/max($fa,$fs*180/(PI*35.6)));
-    outline=[for (i=[0:2*n-1]) let(a=i*180/n,u=sin(a))
-        [s[0]*u,cos(a)>=0 ? face_arc(s,u,h)-s[2] : -(s[3]-s[2])*cos(a)]];
-    translate([0,s[2],z]) scale([1,1,top?-1:1])
-        linear_extrude(height=ep,scale=0) polygon(outline);
-}
-
+// Connect corresponding points on each latitude and close the crown at one pole.
 module head_blank() {
-    zs=[for (i=[0:len(levels)-2]) let(h=levels[i][0],next=levels[i+1][0],
-        steps=jaw_curve>0 && h<1.5 ? max(4,ceil((next-h)/0.15)) : ceil(next-h))
-        each lerpn(h,next,steps,false)];
-    lower=[for (z=zs) [head_section(z),z*face_length,z]];
-    dome=[for (a=[0:3:87]) let(r=cos(a),z=60+40*sin(a),
-        f=3.35-43.43*sqrt(1-pow((z-55)/45,2)),
-        b=3.35+41.06*sqrt(1-pow((z-59)/41,2)))
-        [[vault_radius*r,f,3.35,b],vault_z+(crown_z-vault_z)*sin(a),z]];
-    rings=concat(lower,dome);
-    for (i=[0:len(rings)-2]) hull()
-        for (j=[i,i+1]) let(v=rings[j]) transverse_slice(v[0],v[1],v[2],j==i+1);
-    hull() {
-        v=last(rings);
-        transverse_slice(v[0],v[1],v[2],false);
-        translate([0,3.35,crown_z-ep]) cylinder(r1=ep,r2=0,h=ep);
-    }
+    n=2*ceil(180/max($fa,$fs*180/(PI*35.6)));
+    lower=[for (i=[0:len(levels)-2]) let(h=levels[i][0],span=levels[i+1][0]-h,
+        steps=jaw_curve>0 && h<1.5 ? max(4,ceil(span/0.15)) : ceil(span*face_length/$fs))
+        each lerpn(h*face_length,(h+span)*face_length,steps,false)];
+    dome=[for (a=lerpn(0,90,ceil(PI*max(vault_radius,crown_z-vault_z)/(2*$fs)),false))
+        vault_z+(crown_z-vault_z)*sin(a)];
+    zs=concat(lower,dome);
+    spokes=[for (j=[0:n-1]) [sin(360*j/n),cos(360*j/n)]];
+    rows=[for (z=zs) let(h=z/face_length,s=head_section(h)) [for (p=spokes)
+        [s[0]*p.x,p.y>=0?face_arc(s,p.x,h):s[2]-(s[3]-s[2])*p.y,z]]];
+    pole=len(rows)*n;
+    polyhedron(points=concat(flatten(rows),[[0,3.35,crown_z]]),faces=concat(
+        [[for (j=[0:n-1]) j]],
+        [for (i=[0:len(rows)-2],j=[0:n-1]) let(a=i*n+j,b=i*n+(j+1)%n)
+            each [[a,a+n,b+n],[a,b+n,b]]],
+        [for (j=[0:n-1]) [pole-n+j,pole,pole-n+(j+1)%n]]),convexity=10);
 }
 
 // The anterior neck turns under the chin before the posterior neck reaches
@@ -266,13 +277,16 @@ function nose_rise(x,h)=nose_projection*(
     3.6*bump((h-26)/3.05)*exp(-pow(abs(x)/3.12,2.7))+
     1.45*bump((abs(x)-2.9)/1.55)*bump((h-24.25)/1.55)+
     0.78*bump(x/1.35)*bump((h-22.7)/1.65));
-function muzzle(x,h)=1.80*bump(x/(lip_w*0.68))*bump((h-18.3)/7.7);
+function muzzle(x,h)=1.80*bump(x/(lip_w*0.68))*bump((h-18.3)/7.7)+
+    0.68*lip_rounding*bump(x/(lip_w*0.78))*bump((h*face_length-lip_z)/(3.3+3.6*mouth_height));
 function midface_y(x,z)=front_y(x,z)-nose_rise(x,z/face_length);
+nose_base_h=15;
+nose_skin_inset=0.025;
 module nose() {
     xs=lerpn(-12,12,48);
-    hs=concat(lerpn(15,20,5,false),lerpn(20,30,24,false),lerpn(30,49,15));
+    hs=concat(lerpn(nose_base_h,20,5,false),lerpn(20,30,24,false),lerpn(30,49,15));
     skin([for (h=hs) let(z=h*face_length) concat(
-        [for (x=xs) [x,midface_y(x,z)+0.025,z]],
+        [for (x=xs) [x,midface_y(x,z)+nose_skin_inset,z]],
         [for (x=reverse(xs)) [x,front_y(x,z)+1.2,z]])],slices=0);
 }
 
@@ -384,24 +398,44 @@ module fitted_eye() {
     }
 }
 
-function lip_line(t)=lip_z+0.14+mouth_curve*t*t-0.55*(1-bump(t/0.36));
+function lip_half_gap(t)=let(f=max(0,1-t*t)) mouth_opening*f*lerp(1,f,lip_rounding)/2;
+function lip_line(t)=lip_z+0.14+mouth_curve*t*t-lerp(0.55,0.32,lip_rounding)*(1-bump(t/0.36));
 
 // A sagittal lip section wraps over the muzzle. Its height and relief fade
 // independently towards the corners, so a broad mouth can keep fine lips.
 module lips() {
-    section=[[-5.5,-0.15],[-4.85,0.09],[-3.95,0.73],[-3.33,1.64],[-2.86,1.95],
+    section=[[-5.5,0],[-4.85,0.16],[-3.95,0.88],[-3.33,1.64],[-2.86,1.95],
         [-2.33,1.84],[-1.57,1.54],[-0.90,1.23],[-0.42,0.78],[0,0.29],
         [0.55,1.05],[1.55,1.54],[2.10,1.45],[2.85,0.97],[3.5,0.53],
-        [4.2,0.15],[4.85,-0.05],[5.25,-0.13]];
+        [4.2,0.22],[4.85,0.035],[5.25,0]];
     vs=[for (i=[0:len(section)-2]) each lerpn(section[i][0],section[i+1][0],3,false),
         last(section)[0]];
-    rings=[for (t=lerpn(-1.10,1.10,54)) let(x=t*lip_w/2,
-        height=mouth_height*(1-0.62*min(1,t*t)),gap=mouth_opening*(1-min(1,t*t))/2) concat(
-        [for (v=vs) let(z=lip_line(t)+v*height+sign(v)*gap,
-            fullness=exp(-pow(abs(t)/(v<0?0.60:0.66),v<0?2.6:2.15)))
-            [x,midface_y(x,z)+0.04-contour(section,v)[0]*fullness*lip_fullness,z]],
-        [for (v=[last(vs),vs[0]]) let(z=lip_line(t)+v*height+sign(v)*gap)
-            [x,midface_y(x,z)+1.2,z]])];
+    // Keep the wet edge and crest on their original section. Spread only the descending
+    // shoulder so the lip approaches the slope of the cheek and chin at its perimeter.
+    profiles=[for (v=vs) let(s=abs(v),crest=v<0?1.78:1.35,edge=v<0?-section[0][0]:last(section)[0],
+        shoulder=v<0?2.90:2.35,
+        roll=s<crest ? sqrt(1-pow(1-s/crest,2)) : 1-ease((s-crest)/(edge-crest)))
+        [v,contour(section,v)[0],roll*(v<0?1.38:0.88),ease((s-shoulder)/(edge-shoulder))]];
+    // Tall lips on a short face have less room to expand towards the chin and nose.
+    extra_height=lip_rounding*min(mouth_height,max(0,2*face_length-mouth_height));
+    rings=[for (t=lerpn(-1.35,1.35,68)) let(x=t*lip_w/2,corner=constrain(t,-1,1),
+        taper=1-0.62*corner*corner,gap=lip_half_gap(t),line=lip_line(corner),
+        u=abs(t)/(1+0.08*ease((abs(t)-0.60)/0.65)),
+        pad=pow(max(0,1-pow(u/1.10,2)),1.45)*lerp(0.60,1,ease((mouth_height-0.25)/0.45)),
+        bow=0.065*(bump((abs(t)-0.28)/0.20)-0.45*bump(t/0.17)),
+        corner_inset=0.08*ease((abs(t)-1.18)/0.17),
+        front=[for (p=profiles) let(v=p.x,shoulder=p[3],
+            height=taper*(mouth_height+extra_height*(v<0?0.37:0.41+bow)),
+            spread=1.55*taper,room=line-gap+section[0][0]*height-3.4*face_length,
+            z=line+v*height+sign(v)*(gap+shoulder*(v<0?min(spread,max(0,room)):spread)),
+            fine=exp(-pow(u/(v<0?0.60:0.66),v<0?2.6:2.15))*(1-ease((abs(t)-1.1)/0.25)),
+            depth=lip_fullness*lerp(p.y*fine,p.z*pad,lip_rounding),
+            // The lower lip lands on the jaw. Above it the nose loft can form the exposed skin.
+            h=z/face_length,face=front_y(x,z),nose=face-nose_rise(x,h),
+            surface=lerp(face,min(face,nose+nose_skin_inset),ease(h-nose_base_h+0.5)),
+            y=lerp(surface+0.026,nose+0.04,ease(depth/0.4))-depth)
+            [x,y+corner_inset,z]])
+        concat(front,[for (p=[last(front),front[0]]) [x,midface_y(x,p.z)+1.2,p.z]])];
     skin(rings,slices=0);
 }
 
@@ -409,7 +443,7 @@ module mouth_gap() {
     section=concat([[-1,-8],[1,-8]],[for (a=[0:6:180]) [cos(a),sin(a)]]);
     skin([for (t=lerpn(-1,1,44)) let(x=t*lip_w/2,z=lip_line(t),f=1-t*t)
         [for (p=section) [x,midface_y(x,z)+p.y*max(ep,2.1*f),
-            z+p.x*max(ep,mouth_opening*f/2)]]],slices=0);
+            z+p.x*max(ep,lip_half_gap(t))]]],slices=0);
 }
 
 // Local +X is lateral, +Y runs to the back of the ear.
