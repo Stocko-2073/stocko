@@ -39,6 +39,8 @@ eye_spacing=1;         // [0.87:0.01:1.13]
 eye_opening=1;         // [0.62:0.02:1.26]
 // Outer corner angle in frontal view (degrees)
 eye_tilt=17;           // [-10:1:25]
+// Outer corner depth offset at 100 mm head height (mm). Positive draws it back toward the ear.
+eye_outer_setback=0;   // [-4:0.25:4]
 // Fullness of the lid where it rolls over the eye
 lid_fullness=1;        // [0.65:0.05:1.35]
 // Forward reach of the nose tip
@@ -339,13 +341,8 @@ eye_radii=eye_w*[1.58,1.53,2.24];
 eye_cx=eye_x-1.025*eye_w;
 eye_cz=eye_z+0.74*eye_size;
 eye_cy=front_y(eye_x,eye_z)+1.65+eye_setback+eye_radii.y*sqrt(1-pow((eye_x-eye_cx)/eye_radii.x,2));
-function globe_y(x,z)=eye_cy-0.315*(x-eye_x)-eye_radii.y*
-    sqrt(max(0,1-pow((x-eye_cx)/eye_radii.x,2)-pow((z-eye_cz)/eye_radii.z,2)));
-module globe() {
-    translate([eye_x,eye_cy,eye_cz])
-        multmatrix([[1,0,0,0],[-0.315,1,0,0],[0,0,1,0],[0,0,0,1]])
-        left(eye_x-eye_cx) oval(eye_radii);
-}
+function globe_y(x,z)=eye_cy-0.315*(x-eye_x)+eye_outer_setback/cranial_depth*ease(2*(x-eye_x)/eye_w)
+    -eye_radii.y*sqrt(max(0,1-pow((x-eye_cx)/eye_radii.x,2)-pow((z-eye_cz)/eye_radii.z,2)));
 function ease(t)=let(v=constrain(t,0,1)) v*v*(3-2*v);
 
 // The limbus seats on the globe. Inner sections tip towards the viewer,
@@ -353,23 +350,25 @@ function ease(t)=let(v=constrain(t,0,1)) v*v*(3-2*v);
 iris_r=0.313*eye_w*iris_size;
 iris_x=eye_x-0.25*eye_size;
 iris_z=eye_z+0.82*eye_size;
-function cornea_y(x,z,u)=globe_y(x,z)-0.18*(1-ease((u-0.94)/0.10))+
-    (-0.31*(x-iris_x)+0.08*(z-iris_z))*(1-ease((u-0.2)/0.85));
 function eye_surface(x,z)=let(u=norm([(x-iris_x)/iris_r,(z-iris_z)/(1.035*iris_r)]))
-    cornea_y(x,z,u);
+    globe_y(x,z)-0.18*(1-ease((u-0.94)/0.10))+
+    (-0.31*(x-iris_x)+0.08*(z-iris_z))*(1-ease((u-0.2)/0.85));
 
 // Draw the orbital fold out from the wet margin to the cheek and brow.
 // The upper fold is deeper towards the temple. The lower rim has a shorter roll.
-lid_samples=concat([for (i=[0:31]) [i/32,true]],[for (i=[32:-1:1]) [i/32,false]]);
-function orbit_xz(q,d)=let(t=q[0],sg=q[1]?1:-1,h=sin(180*t),side=-cos(180*t),
-    rim=lid_pt(t,q[1]),dz=sg*h+0.14*side,
+lid_steps=ceil(2*eye_w/$fs);
+lid_samples=concat([for (i=[0:lid_steps-1]) [i/lid_steps,true]],
+    [for (i=[lid_steps:-1:1]) [i/lid_steps,false]]);
+lid_rim=[for (q=lid_samples) lid_pt(q[0],q[1])];
+lid_dirs=[for (i=idx(lid_rim)) let(q=lid_samples[i],rim=lid_rim[i],
+    side=-cos(180*q[0]),dz=(q[1]?1:-1)*sin(180*q[0])+0.14*side,
     room=side<0?rim.x-0.4:0.98*head_section((rim.y+7.2*dz)/face_length)[0]-rim.x)
-    rim+d*[side*constrain(room/max(0.01,7.2*abs(side)),0.08,1),dz];
-function orbit_point(q,d)=let(p=orbit_xz(q,d),rim=lid_pt(q[0],q[1]),
+    [side*constrain(room/max(0.01,7.2*abs(side)),0.08,1),dz]];
+function orbit_point(i,d)=let(q=lid_samples[i],rim=lid_rim[i],delta=d*lid_dirs[i],p=rim+delta,
     across=sin(180*q[0]),upper=q[1]?sin(90*min(1,across/0.78)):0,turn=ease(q[0]),
     t=constrain(d/(3.65+across*(q[1]?2.8:1.55)),0,1),
     weight=pow(1-t,2)*(1+0.45*t),
-    delta=p-rim,dx=rim.x-eye_x+0.62*eye_w,dz=rim.y-eye_cz,
+    dx=rim.x-eye_x+0.62*eye_w,dz=rim.y-eye_cz,
     slope=0.96*(dx*delta.x+dz*delta.y)/sqrt(max(1,pow(1.32*eye_w,2)-dx*dx-dz*dz)),
     roll=lid_fullness*(0.31+upper*0.62+turn*(0.35+1.45*upper))*(1-exp(-d/0.20))*
         bump((d-0.50-upper*(0.30+0.48*turn))/(1.0+upper*0.73)),
@@ -378,45 +377,25 @@ function orbit_point(q,d)=let(p=orbit_xz(q,d),rim=lid_pt(q[0],q[1]),
     [p.x,y+(1-ease((t-0.58)/0.42))*(crease-roll),p.y];
 
 module socket_cut() {
-    samples=concat([for (i=[0:44]) [(i+0.5)/45,true]],[for (i=[44:-1:0]) [(i+0.5)/45,false]]);
     back(5) xrot(90) linear_extrude(height=78)
-        offset(delta=ep) polygon([for (q=samples) orbit_xz(q,6.35)]);
+        offset(delta=ep) polygon([for (i=idx(lid_rim)) lid_rim[i]+6.35*lid_dirs[i]]);
 }
 
-module orbital_lids() {
-    ds=[0,0.12,0.28,0.50,0.78,1.1,1.5,2.0,2.55,3.2,4.0,5.0,6.0,6.5,7.2];
-    rings=[for (d=ds) [for (q=lid_samples) let(p=orbit_point(q,d))
-        p+[0,0.24*ease((d-6.25)/0.95),0]]];
-    // Sink both walls into the backing solid. The globe meets the return at the wet margin.
-    skin(concat(rings,[[for (p=last(rings)) [p.x,7,p.z]],
-        [for (p=rings[0]) [p.x,7,p.z]]]),slices=0,closed=true);
-}
-
-module iris_bore() {
-    translate([iris_x,-30,iris_z]) scale([1,1,1.035]) ycyl(r=iris_r*1.055,h=48);
-}
-module iris() {
-    us=[0.015,0.25,0.45,0.65,0.80,0.90,0.94,0.98,1.02,1.06,1.065];
-    skin(concat([for (u=us) [for (a=[0:5:355]) let(x=iris_x+iris_r*u*cos(a),
-        z=iris_z+iris_r*1.035*u*sin(a)) [x,cornea_y(x,z,u),z]]],
-        [[for (a=[0:5:355]) [iris_x+iris_r*1.065*cos(a),0,iris_z+iris_r*1.035*1.065*sin(a)]]]),
-        slices=0);
-}
+// A single surface runs from the iris center across the globe, over the wet margin and onto the face.
 module fitted_eye() {
-    intersection() {
-        back(8) xrot(90) linear_extrude(height=78)
-            offset(delta=0.12) polygon([for (q=lid_samples) lid_pt(q[0],q[1])]);
-        union() {
-            difference() {
-                union() {
-                    globe();
-                    translate([eye_x,eye_cy,eye_cz]) cuboid([eye_w*2,45,eye_h*2.5],anchor=FWD);
-                }
-                iris_bore();
-            }
-            iris();
-        }
-    }
+    center=[iris_x,iris_z];
+    // Follow the narrow iris rim wherever it is exposed between the lids.
+    globe=transpose([for (rim=lid_rim) let(v=rim-center,r=norm([v.x,v.y/1.035]),
+        inner=center+v*min(0.93,0.94*iris_r/r),outer=center+v*min(0.99,1.04*iris_r/r))
+        [for (p=concat(lerpn(center,inner,ceil(2*iris_r/$fs),false),
+            lerpn(inner,outer,ceil(0.6*iris_r/$fs),false),lerpn(outer,rim,ceil(eye_w/$fs),false)))
+            [p.x,eye_surface(p.x,p.y),p.y]]]);
+    ds=concat(lerpn(0,0.6,ceil(3.6/$fs),false),lerpn(0.6,3.6,ceil(12/$fs),false),
+        lerpn(3.6,7.2,ceil(7.2/$fs)));
+    // Cross the socket boundary at a shallow slope to blend into the surrounding skin.
+    lids=[for (d=ds) [for (i=idx(lid_rim)) let(p=orbit_point(i,d))
+        p+[0,0.03*ease((d-5)/1.35)*(d-6.7),0]]];
+    skin(concat(globe,lids,[[for (p=last(lids)) [p.x,7,p.z]]]),slices=0,caps=[false,true]);
 }
 
 function lip_half_gap(t)=let(f=max(0,1-t*t)) mouth_opening*f*lerp(1,f,lip_rounding)/2;
@@ -617,10 +596,7 @@ module anime_head(bust=true,anchor=BOT,spin=0,orient=UP) {
                 if (!bust && (under_chin_fullness>0 || jaw_curve>0))
                     up(base_z) cuboid([180,100,40],anchor=TOP);
             }
-            xflip_copy() {
-                orbital_lids();
-                fitted_eye();
-            }
+            xflip_copy() fitted_eye();
         }
         children();
     }
