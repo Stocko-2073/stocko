@@ -1,4 +1,5 @@
 include <BOSL2/std.scad>
+include <BOSL2/nurbs.scad>
 $fn=0;$fa=1;$fs=$preview?0.5:0.25;ep=0.01;$slop=0.2;
 
 // Chin-to-crown height in mm with cranial_height at 1
@@ -40,11 +41,18 @@ eye_opening=1;         // [0.62:0.02:1.26]
 eye_tilt=17;           // [-10:1:25]
 // Fullness of the lid where it rolls over the eye
 lid_fullness=1;        // [0.65:0.05:1.35]
+// Forward reach of the nose tip
 nose_projection=1;     // [0.55:0.05:1.50]
 // Prominence of the bridge at the chosen nose projection
 nose_bridge=1;         // [0.65:0.05:1.35]
-// Depth of the paired nostril pits. 0 leaves the nose wings smooth.
+// Roundness of the nose tip in profile and across its width. 1 keeps the reference tip.
+nose_tip_roundness=1;  // [0.50:0.05:1.75]
+// Depth of the hollows under the nose wings. 0 leaves the wings smooth.
 nostril_depth=0;       // [0:0.05:1.50]
+// Nose-to-upper-lip distance. Higher values lower the mouth.
+philtrum_length=1;     // [0.70:0.05:1.35]
+// Definition of the groove and its two ridges above the upper lip. 0 gives a smooth muzzle.
+philtrum_depth=1;      // [0:0.05:1.50]
 mouth_width=1;         // [0.75:0.05:1.50]
 // Vertical scale of both lips around the mouth opening.
 mouth_height=0.7;        // [0.25:0.05:1.50]
@@ -72,7 +80,9 @@ eye_x=16.24*eye_spacing;
 eye_z=39.16*face_length;
 eye_w=15.6*eye_size;
 eye_h=8.8*eye_size*eye_opening;
-lip_z=13.8*face_length;
+// Reference distance from the base of the septum to the upper lip crest.
+philtrum_span=(22.6-13.8)*face_length-0.14-mouth_opening/2-1.6*mouth_height;
+lip_z=13.8*face_length+(1-philtrum_length)*philtrum_span;
 lip_w=12*mouth_width;
 lip_rounding=ease((lip_fullness-0.45)/0.95);
 vault_z=60*face_length;
@@ -159,6 +169,9 @@ function head_section(h,swept=true)=let(s=swept_section(h,swept),u=h/rear_jaw_h)
         setback=0.4*(ear_yz.x-face_levels[0][3])*bend)
     [lerp(s[0],side[0],0.5),s[1],side[2]+setback,lerp(s[3],side[3],0.55)];
 function forehead_round(z)=lookup(z,[[6,0],[14,0.03],[24,0.16],[34,0.19]]);
+function bump(t)=exp(-t*t);
+function muzzle(x,h)=1.80*bump(x/(lip_w*0.68))*bump((h-18.3)/7.7)+
+    0.68*lip_rounding*bump(x/(lip_w*0.78))*bump((h*face_length-lip_z)/(3.3+3.6*mouth_height));
 function face_arc(s,u,z)=let(x=abs(u*s[0]),
     orbit=0.85*bump((x-eye_x+6)/9)*bump((z-30)/6.8)
         +bump((x-eye_x+4)/8.3)*bump((z-47.5)/6)
@@ -170,22 +183,65 @@ function face_arc(s,u,z)=let(x=abs(u*s[0]),
 function front_y(x,z)=let(h=z/face_length,s=head_section(h))
     face_arc(s,x/s[0],h);
 
+// Roundness spreads the tip in height and width, fading smoothly into the bridge and philtrum.
+function nose_tip_spread(h)=(nose_tip_roundness-1)*pow(max(0,1-pow((h-25.7)/9,2)),3);
+// Guides give height and forward reach from the bare face. Spreading them vertically
+// keeps their original Y coordinates, so projection still sets the reach of the spline.
+nose_profile=nurbs_curve([for (p=[
+    [15,0],[19,0.42],[22.6,2.8],[25.2,5.8],[26.2,6.15],[29.8,4.35*nose_bridge],
+    [37,0.98*nose_bridge],[40.5,0.34*nose_bridge],[50,0],[56,0],[60,0]])
+    [p.x+(p.x-25.7)*nose_tip_spread(p.x),
+        front_y(0,p.x*face_length)-p.y*nose_projection]],3,splinesteps=24);
+function nose_depth(s,h)=h<=15 || h>=60 ? 0 :
+    (face_arc(s,0,h)-lookup(h,nose_profile))*ease((h-15)/4)*(1-ease((h-52)/8));
+
+// The columns spread from the septum to Cupid's bow. The groove fades into the lip crest.
+function philtrum(x,h)=let(t=(22.6-h)*face_length/(philtrum_span*philtrum_length+0.9*mouth_height))
+    t<=0 || t>=1 || philtrum_depth==0 ? 0 :
+    let(side=lerp(0.80,0.15*lip_w,ease(t)),w=0.73+0.18*ease(t))
+    philtrum_depth*pow(sin(180*t),2)*(0.47*bump(x/side)-
+        0.21*(bump((x-side)/w)+bump((x+side)/w)));
+
+// A tapered hollow follows the underside of each ala. Its upper edge rolls forward.
+function nostril_recess(x,h)=let(u=(abs(x)-2.15)/1.85)
+    abs(u)>=1 || h<20 || h>25 || nostril_depth==0 ? 0 :
+    let(v=h-22.35-0.5*u+0.42*u*u,
+        hollow=pow(max(0,1-pow(v/(1.05+0.22*u),2)),3),
+        rim=pow(max(0,1-pow((v-0.75)/0.78,2)),3))
+    nostril_depth*sqrt(nose_projection)*pow(1-u*u,3)*(0.66*hollow-0.11*rim);
+
+// Blend the wings toward their centerline depth under the rounded cap,
+// keeping their relief on the flanks and a single apex at the tip.
+function midface_arc(s,u,h,depth)=let(x=u*s[0],y=face_arc(s,u,h)+philtrum(x,h)) h<=15 || h>=60 ? y :
+    let(spread=nose_tip_spread(h),rounded=constrain(spread/0.75,0,1),
+        w=(2.1+1.5*ease((h-21)/5)+2.2*ease((h-27)/15)+4*ease((h-40)/15))*(1+0.65*spread),
+        cap=exp(-pow(abs(x)/w,2.4-0.4*rounded)),
+        wings=bump((x-2.9)/1.55)+bump((x+2.9)/1.55))
+    y-depth*cap-1.45*nose_projection*bump((h-24.25)/1.55)*
+        lerp(wings,2*bump(2.9/1.55),rounded*cap)+nostril_recess(x,h);
+function midface_y(x,z)=let(h=z/face_length,s=head_section(h))
+    midface_arc(s,x/s[0],h,nose_depth(s,h));
+
 module oval(r) {
     scale(r/r.y) sphere(r=r.y);
 }
 
 // Connect corresponding points on each latitude and close the crown at one pole.
 module head_blank() {
-    n=2*ceil(180/max($fa,$fs*180/(PI*35.6)));
+    sectors=2*ceil(180/max($fa,$fs*180/(PI*35.6)));
     lower=[for (i=[0:len(levels)-2]) let(h=levels[i][0],span=levels[i+1][0]-h,
-        steps=jaw_curve>0 && h<1.5 ? max(4,ceil(span/0.15)) : ceil(span*face_length/$fs))
+        steps=jaw_curve>0 && h<1.5 ? max(4,ceil(span/0.15)) :
+            ceil(span*face_length/$fs*(h>=20 && h<25?3:1)))
         each lerpn(h*face_length,(h+span)*face_length,steps,false)];
     dome=[for (a=lerpn(0,90,ceil(PI*max(vault_radius,crown_z-vault_z)/(2*$fs)),false))
         vault_z+(crown_z-vault_z)*sin(a)];
     zs=concat(lower,dome);
-    spokes=[for (j=[0:n-1]) [sin(360*j/n),cos(360*j/n)]];
-    rows=[for (z=zs) let(h=z/face_length,s=head_section(h)) [for (p=spokes)
-        [s[0]*p.x,p.y>=0?face_arc(s,p.x,h):s[2]-(s[3]-s[2])*p.y,z]]];
+    // Extra meridians across the nose and lips resolve the narrow folds on the same skin.
+    spokes=[for (j=[0:sectors-1]) let(steps=cos(360*(j+0.5)/sectors)>cos(12)?3:1)
+        for (k=[0:steps-1]) let(a=360*(j+k/steps)/sectors) [sin(a),cos(a)]];
+    n=len(spokes);
+    rows=[for (z=zs) let(h=z/face_length,s=head_section(h),depth=nose_depth(s,h)) [for (p=spokes)
+        [s[0]*p.x,p.y>=0?midface_arc(s,p.x,h,depth):s[2]-(s[3]-s[2])*p.y,z]]];
     pole=len(rows)*n;
     polyhedron(points=concat(flatten(rows),[[0,3.35,crown_z]]),faces=concat(
         [[for (j=[0:n-1]) j]],
@@ -267,41 +323,6 @@ module tapered_span(a,b) {
             [0,0,1,0],[0,0,0,1]])
         linear_extrude(height=h,slices=1,scale=[b[3]/a[3],b[4]/a[4]])
         scale([a[3],a[4]]) children();
-}
-
-// The nose is a transverse solid loft. Separate bridge, tip and wing widths
-// let a low bridge keep a rounded tip. The outside of each section beds into the cheek.
-function bump(t)=exp(-t*t);
-function nose_rise(x,h)=nose_projection*(
-    nose_bridge*2.6*bump((h-30)/8.4)*bump(x/(4.4+0.09*max(0,h-26)))+
-    3.6*bump((h-26)/3.05)*exp(-pow(abs(x)/3.12,2.7))+
-    1.45*bump((abs(x)-2.9)/1.55)*bump((h-24.25)/1.55)+
-    0.78*bump(x/1.35)*bump((h-22.7)/1.65));
-function muzzle(x,h)=1.80*bump(x/(lip_w*0.68))*bump((h-18.3)/7.7)+
-    0.68*lip_rounding*bump(x/(lip_w*0.78))*bump((h*face_length-lip_z)/(3.3+3.6*mouth_height));
-function midface_y(x,z)=front_y(x,z)-nose_rise(x,z/face_length);
-nose_base_h=15;
-nose_skin_inset=0.025;
-module nose() {
-    xs=lerpn(-12,12,48);
-    hs=concat(lerpn(nose_base_h,20,5,false),lerpn(20,30,24,false),lerpn(30,49,15));
-    skin([for (h=hs) let(z=h*face_length) concat(
-        [for (x=xs) [x,midface_y(x,z)+nose_skin_inset,z]],
-        [for (x=reverse(xs)) [x,front_y(x,z)+1.2,z]])],slices=0);
-}
-
-// A rounded die cuts a shallow nostril in the underside of each wing.
-// Its axis follows the local skin so the rim tapers away around the pit.
-module nostril() {
-    x=2.05;
-    z=22.85*face_length;
-    dx=(midface_y(x+0.12,z)-midface_y(x-0.12,z))/0.24;
-    dz=(midface_y(x,z+0.12)-midface_y(x,z-0.12))/0.24;
-    translate([x,midface_y(x,z)+lerp(0.025,-0.06,min(1,nostril_depth)),z])
-        multmatrix([[1,0,0,0],[dx,1,dz,0],[0,0,1,0],[0,0,0,1]])
-        scale([0.86,nose_projection,0.55*face_length]) xrot(-90) rotate_extrude()
-        polygon(concat([[0,-3],[2.6,-3]],[for (i=[26:-1:0])
-            [i/10,0.92*nostril_depth*bump(i/10)-0.09*pow(i/10,3)]]));
 }
 
 // Two cubic spans on each lid preserve distinct inner and outer corners.
@@ -418,23 +439,28 @@ module lips() {
         [v,contour(section,v)[0],roll*(v<0?1.38:0.88),ease((s-shoulder)/(edge-shoulder))]];
     // Tall lips on a short face have less room to expand towards the chin and nose.
     extra_height=lip_rounding*min(mouth_height,max(0,2*face_length-mouth_height));
+    // Let the upper lip land below the nostrils as the nose-to-mouth distance shortens.
+    top_height=mouth_height+0.42*extra_height;
+    room=20.8*face_length-lip_line(0)-lip_half_gap(0);
+    squeeze=max(0,1/room-1/(last(section)[0]*top_height+1.55));
     rings=[for (t=lerpn(-1.35,1.35,68)) let(x=t*lip_w/2,corner=constrain(t,-1,1),
         taper=1-0.62*corner*corner,gap=lip_half_gap(t),line=lip_line(corner),
         u=abs(t)/(1+0.08*ease((abs(t)-0.60)/0.65)),
         pad=pow(max(0,1-pow(u/1.10,2)),1.45)*lerp(0.60,1,ease((mouth_height-0.25)/0.45)),
-        bow=0.065*(bump((abs(t)-0.28)/0.20)-0.45*bump(t/0.17)),
+        bow=bump((abs(t)-0.28)/0.20)-0.45*bump(t/0.17),
+        upper_height=taper*(mouth_height+extra_height*(0.41+0.065*bow)),spread=1.55*taper,
+        lower_height=taper*(mouth_height+0.37*extra_height),
+        chin_room=line-gap+section[0][0]*lower_height-3.4*face_length,
         corner_inset=0.08*ease((abs(t)-1.18)/0.17),
         front=[for (p=profiles) let(v=p.x,shoulder=p[3],
-            height=taper*(mouth_height+extra_height*(v<0?0.37:0.41+bow)),
-            spread=1.55*taper,room=line-gap+section[0][0]*height-3.4*face_length,
-            z=line+v*height+sign(v)*(gap+shoulder*(v<0?min(spread,max(0,room)):spread)),
+            upper=v*upper_height+shoulder*spread+
+                0.56*philtrum_depth*mouth_height*bow*ease(v/1.6)*(1-shoulder),
+            z=v<0 ? line+v*lower_height-gap-shoulder*min(spread,max(0,chin_room)) :
+                line+sign(v)*gap+upper/(1+squeeze*upper),
             fine=exp(-pow(u/(v<0?0.60:0.66),v<0?2.6:2.15))*(1-ease((abs(t)-1.1)/0.25)),
-            depth=lip_fullness*lerp(p.y*fine,p.z*pad,lip_rounding),
-            // The lower lip lands on the jaw. Above it the nose loft can form the exposed skin.
-            h=z/face_length,face=front_y(x,z),nose=face-nose_rise(x,h),
-            surface=lerp(face,min(face,nose+nose_skin_inset),ease(h-nose_base_h+0.5)),
-            y=lerp(surface+0.026,nose+0.04,ease(depth/0.4))-depth)
-            [x,y+corner_inset,z]])
+            depth=lip_fullness*lerp(p.y*fine,p.z*pad,lip_rounding)-0.04-corner_inset,
+            y=midface_y(x,z)-depth*(v>0 && depth>0?lerp(1,ease(depth/0.25),shoulder):1))
+            [x,y,z]])
         concat(front,[for (p=[last(front),front[0]]) [x,midface_y(x,p.z)+1.2,p.z]])];
     skin(rings,slices=0);
 }
@@ -583,14 +609,10 @@ module anime_head(bust=true,anchor=BOT,spin=0,orient=UP) {
                     head_blank();
                     neck(base_z);
                     throat();
-                    nose();
                     lips();
                     xflip_copy() ear();
                 }
-                xflip_copy() {
-                    socket_cut();
-                    if (nostril_depth>0) nostril();
-                }
+                xflip_copy() socket_cut();
                 if (mouth_opening>0) mouth_gap();
                 if (!bust && (under_chin_fullness>0 || jaw_curve>0))
                     up(base_z) cuboid([180,100,40],anchor=TOP);
