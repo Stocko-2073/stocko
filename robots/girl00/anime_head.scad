@@ -54,6 +54,10 @@ lip_fullness=0.3;        // [0.20:0.05:1.40]
 mouth_opening=1;       // [0:0.25:2.5]
 // Height of the mouth corners relative to the middle at 100 mm scale
 mouth_curve=0.25;      // [-1.5:0.25:2.5]
+// Outer ear silhouette and rim
+ear_outline="classic"; // [classic,round,angular,pointed,folded]
+// Raised folds inside the ear bowl
+ear_folds="forked";    // [forked,hook,notch,plain]
 ear_size=1;            // [0.80:0.01:1.25]
 // Angle from the original ear position in degrees. Negative tucks the ears in, positive flares them out.
 ear_angle=-10;           // [-20:1:30]
@@ -408,20 +412,35 @@ module mouth_gap() {
             z+p.x*max(ep,mouth_opening*f/2)]]],slices=0);
 }
 
-// Sweep a pear-shaped pinna, then turn the helix back into its shallow bowl.
 // Local +X is lateral, +Y runs to the back of the ear.
-function ear_outline(shape)=let(
+function ear_contour(shape,bowl=false)=ear_outline=="round" ?
+    [for (a=[0:4:356]) let(lobe=shape*pow(max(0,-cos(a)),3))
+        [0.7+8.6*sin(a)+0.5*lobe,8.6*cos(a)-1.4*lobe]] :
+    let(
     base=[[3.3,-5.8],[0.1,-9.0],[-1.7,-11.5],[-4.8,-12.0],[-5.4,-9.0],[-6.2,-6.0]],
     tip=shape<0 ? [[2.4,-4.9],[-1.0,-6.5],[-3.2,-7.5],[-5.7,-8.6],[-5.9,-7.2],[-6.2,-5.1]]
                 : [[4.2,-5.5],[3.7,-8.7],[3.2,-11.9],[1.0,-14.7],[-2.1,-13.9],[-8.0,-12.4]],
-    lobe=[for (i=idx(base)) lerp(base[i],tip[i],abs(shape))])
-    bezpath_curve(concat([[0.4,10.9],[4.0,11.7],[8.0,8.5],[7.8,3.0],[7.6,-1.8]],lobe,
-        [[-3.6,-2.7],[-4.2,0.2],[-5.6,3.5],[-6.7,5.2],[-5.3,7.4],[-4.0,9.9],[-2.2,10.8],[0.4,10.9]]),
-        splinesteps=8);
+    lobe=[for (i=idx(base)) lerp(base[i],tip[i],abs(shape))],
+    // Follow the upper rim from the front attachment over the crown to the lobe.
+    upper=ear_outline=="angular" ? [[-5.6,7.6],[-5.5,10.3],[-3.9,10.4],
+            [-3.6,10.4],[-1.4,10.6],[7.7,10.5],[8.0,9.6],[8.6,7.9]] :
+        ear_outline=="pointed" && !bowl ? [[-3.2,8.0],[7.8,12.3],[13.0,18.6],
+            [13.7,19.4],[14.2,19.7],[12.4,9.0],[10.3,4.6],[8.3,0.5]] :
+        ear_outline=="pointed" ? [[-3.8,7.5],[5.2,10.0],[8.1,13.1],
+            [8.5,13.6],[9.2,13.9],[9.4,7.6],[8.6,4.1],[7.8,0.8]] :
+        ear_outline=="folded" ? [[-5.2,8.8],[-3.9,14.2],[-1.5,14.6],
+            [0.2,14.7],[3.7,15.0],[5.9,11.3],[5.8,6.7],[5.7,2.2]] :
+        [[-5.3,7.4],[-4.0,9.9],[-2.2,10.8],[0.4,10.9],[4.0,11.7],[8.0,8.5],[7.8,3.0],[7.6,-1.8]],
+    controls=concat(list_tail(upper,3),lobe,[[-3.6,-2.7],[-4.2,0.2],[-5.6,3.5],[-6.7,5.2]],list_head(upper,3)))
+    bezpath_curve(controls,splinesteps=ear_outline=="classic"?8:16,endpoint=false);
 ear_shell=[[-5.2,0.78],[-2.4,0.92],[-0.5,0.99],[0.8,1.015],
     [1.55,1.00],[2.12,0.966],[2.53,0.918],[2.78,0.858],[2.87,0.78]];
-module ear_turn(path,shape=earlobe_shape) {
-    outline=ear_outline(shape);
+ear_bowl=[[-0.03,0.025],[0.02,0.22],[0.13,0.34],[0.43,0.46],[0.9,0.54],
+    [1.55,0.605],[2.14,0.66],[2.59,0.718],[2.83,0.78],[3.04,0.85],[6.2,0.93]];
+ear_lip=last(ear_shell).x;
+ear_bowl_path=ear_contour(earlobe_shape>0?0.35*earlobe_shape:earlobe_shape,true);
+
+module ear_turn(path,outline) {
     multmatrix([[0,0,1,0],[1,0,0,0],[0,1,0,0],[0,0,0,1]])
         for (i=[0:len(path)-2]) let(a=path[i],b=path[i+1])
             tapered_span([a.x,0,0,a.y,a.y],[b.x,0,0,b.y,b.y]) polygon(outline);
@@ -429,45 +448,89 @@ module ear_turn(path,shape=earlobe_shape) {
 
 // Scale the bowl and folds together about the outer face of the ear rim.
 module ear_detail() {
-    if (ear_relief>0) right(last(ear_shell).x*(1-ear_relief)) xscale(ear_relief) children();
+    if (ear_relief>0) right(ear_lip*(1-ear_relief)) xscale(ear_relief) children();
 }
 
-function ear_floor(y,z)=let(r=norm([y/7.4,z/10.8]))
-    0.02+2.65*ease((r-0.17)/0.62);
+// The round rim fades into the cheek at the front. The folded rim rolls forward at the back.
+function ear_surface(p,x)=ear_outline=="round" ?
+    [x-1.7*ease((-p.x-3)/5)*bump(p.y/4.2),each p] : let(
+    root=ease((x+5.2)/5),
+    curl=ear_outline=="folded" ? root*bump((p.y-5.6-0.65*p.x)/8) : 0,
+    tip=ear_outline=="pointed" ? ease((p.y-3)/13)*ease((p.x-1)/10) : 0,
+    depth=lerp(x,1.7+0.28*x,tip)+6.1*curl*ease((p.x+2.3)/7.2))
+    [depth,p.x-0.90*curl*depth,p.y];
+
+module ear_cup() {
+    outer=ear_contour(earlobe_shape);
+    if (ear_outline=="classic") difference() {
+        ear_turn(ear_shell,outer);
+        ear_detail() ear_turn(ear_bowl,ear_bowl_path);
+    } else {
+        // Matched rings carry the outer rim inward to a smaller bowl above the lobe.
+        back=[[-5.8,0.20],[-5.6,0.42],[-5.2,0.60],[-4.6,0.74],[-3.7,0.84]];
+        rim=[for (s=concat(back,list_tail(ear_shell))) [for (i=idx(outer)) let(
+            blend=ease((s.x-1.55)/(ear_lip-1.55)),
+            p=s.y*lerp(outer[i],ear_bowl_path[i],blend))
+            ear_surface(p,s.x)]];
+        floor=[for (j=[7:-1:0]) let(s=ear_bowl[j],x=lerp(ear_lip,s.x,ear_relief))
+            [for (v=ear_bowl_path) ear_surface(s.y*v,x)]];
+        skin(concat(rim,floor),slices=0);
+    }
+}
+
+// Turn the ends into the bowl wall before they can crest the outer rim.
+function ear_fold_station(p,section)=let(
+    r=p==[0,0] ? 0 : norm(p)/norm(last(polygon_line_intersection(ear_bowl_path,[[0,0],p],RAY)[0])),
+    u=r<=0.52 ? r : 0.52+0.18*(1-exp(-(r-0.52)/0.18)),
+    floor=lookup(u,section),x=lerp(ear_lip,floor,ear_relief),
+    q=ear_surface(u==r?p:p*(u/r),x))
+    // Undo the relief scale on the rim displacement before scaling the whole ridge.
+    [floor-0.90+(q.x-x)/ear_relief,q.y,q.z];
+
 module ear_ridge(path,width,rise) {
-    pts=bezpath_curve(path,splinesteps=5);
-    ear_detail() for (i=[0:len(pts)-2]) hull() for (j=[i,i+1]) let(p=pts[j],
-        t=j/(len(pts)-1),f=0.26+0.74*pow(sin(180*t),0.62))
-        translate([ear_floor(p.x,p.y)-0.90,p.x,p.y])
+    original=ear_outline=="classic" && ear_folds=="forked";
+    // Fit the pattern inside the cup. The folded rim covers its upper third.
+    size=ear_outline=="round" ? [0.96,0.70] : ear_outline=="folded" ? [0.69,0.70] : [1,1];
+    offset=ear_outline=="folded" ? [0.55,-1.95] : [0,0];
+    section=[for (s=ear_bowl) [s.y,s.x]];
+    stations=[for (p=bezpath_curve(path,splinesteps=original?5:10))
+        original ? [0.02+2.65*ease((norm([p.x/7.4,p.y/10.8])-0.17)/0.62)-0.90,each p] :
+        ear_fold_station(v_mul(size,p)+offset,section)];
+    ear_detail() for (i=[0:len(stations)-2]) hull() for (j=[i,i+1]) let(
+        t=j/(len(stations)-1),f=0.26+0.74*pow(sin(180*t),0.62))
+        translate(stations[j])
             oval([0.94+rise*f,width*(0.54+0.46*f),width*(0.65+0.35*f)]);
 }
 
 module ear() {
     z=ear_yz.y;
-    // Keep the bowl above the fleshy pad as the free lobe grows.
-    bowl_shape=earlobe_shape>0?0.35*earlobe_shape:earlobe_shape;
     // Seat the lobe and the upper rim against the new slope of the side of the head.
     spread=10*ear_size;
     shift=[for (dz=[-spread,spread]) let(h=(z+dz)/face_length)
         head_section(h)[0]-head_section(h,false)[0]];
     lean=(shift[1]-shift[0])/(2*spread);
     x=head_section(z/face_length,false)[0]+0.80+mean(shift);
-    seat=skew(sxy=0.59,sxz=0.20+lean,syz=0.16);
+    // Keep the round rim upright and seat its front edge more shallowly.
+    seat=ear_outline=="round" ? skew(sxy=0.34,sxz=0.20+lean) :
+        skew(sxy=0.59,sxz=0.20+lean,syz=0.16);
     // Rotate about the tilted front attachment in finished head proportions.
     sized=scale([head_width,cranial_depth,1])*seat;
     turn=rot(a=-ear_angle,v=apply(sized,UP),cp=apply(sized,[0,-3.5,0]));
     pose=ear_angle==0?seat:scale([1/head_width,1/cranial_depth,1])*turn*sized;
     translate([x,ear_yz.x,z]) scale(ear_size) multmatrix(pose) union() {
-        difference() {
-            ear_turn(ear_shell);
-            ear_detail() ear_turn([[-0.03,0.025],[0.02,0.22],[0.13,0.34],[0.43,0.46],
-                [0.9,0.54],[1.55,0.605],[2.14,0.66],[2.59,0.718],
-                [2.83,0.78],[3.04,0.85],[6.2,0.93]],bowl_shape);
+        ear_cup();
+        if (ear_relief>0 && ear_folds=="forked") {
+            ear_ridge([[-3.9,-4.35],[-2.7,-4.25],[1.1,-3.4],[2.2,-1.4],
+                [3.25,1.2],[0.1,4.0],[-4.6,4.7]],1.12,1.32);
+            ear_ridge([[1.3,2.0],[0.55,4.1],[-0.8,6.25],[-1.7,7.2]],0.90,0.87);
+            ear_ridge([[-4.1,-4.05],[-3.7,-2.8],[-3.75,-0.55],[-4.3,0.4]],0.98,0.77);
+        } else if (ear_relief>0 && ear_folds=="hook") {
+            ear_ridge([[-3.6,5.9],[-0.5,6.2],[3.7,4.3],[3.3,0.1],
+                [3.0,-3.5],[-1.5,-5.1],[-2.1,-2.2],[-2.5,-0.5],[-1.3,0.4],[-0.3,0.0]],1.22,1.90);
+        } else if (ear_relief>0 && ear_folds=="notch") {
+            ear_ridge([[-3.8,2.2],[-3.1,2.0],[-0.7,0.8],[1.8,-0.7],
+                [1.1,-0.9],[-2.8,-1.8],[-3.8,-2.5]],1.12,1.85);
         }
-        ear_ridge([[-3.9,-4.35],[-2.7,-4.25],[1.1,-3.4],[2.2,-1.4],
-            [3.25,1.2],[0.1,4.0],[-4.6,4.7]],1.12,1.32);
-        ear_ridge([[1.3,2.0],[0.55,4.1],[-0.8,6.25],[-1.7,7.2]],0.90,0.87);
-        ear_ridge([[-4.1,-4.05],[-3.7,-2.8],[-3.75,-0.55],[-4.3,0.4]],0.98,0.77);
     }
 }
 
