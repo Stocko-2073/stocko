@@ -98,6 +98,28 @@ earlobe_shape=-0.8;       // [-1:0.05:1]
 // Shift the ears up or down relative to the eyes at 100 mm head height (mm)
 ear_height=-2;          // [-4:0.25:4]
 
+// Removable displays the fitted pieces seated on the smooth head.
+hair_mode="fused";       // [bare,fused,removable]
+fringe_style="swept"; // [open,swept,curtains,layered]
+back_style="bun";      // [bun,roll,half_up,braid,loose_bun]
+braid_detail="none";    // [none,hairline,temple]
+// Root of the part across the crown, in fractions of the scalp half-width.
+part_offset=-0.12;      // [-0.6:0.02:0.6]
+// Lowest fringe tip below the brow baseline at 100 mm scale (mm).
+fringe_drop=8;          // [-5:0.5:13]
+// Temple-to-tip length. 0 omits the locks and 1 reaches the chin.
+sidelock_length=1;      // [0:0.05:1.35]
+// Outward arc of the cheek locks at 100 mm scale (mm).
+sidelock_bow=5;         // [0:0.5:12]
+// Gather center above the nape at 100 mm scale (mm).
+gather_height=0;        // [-4:0.5:38]
+// Relative size of the bundle for bun, roll, half-up and loose bun.
+gather_size=1.35;          // [0.7:0.05:1.35]
+// Length of the hanging braid including its tassel at 100 mm scale (mm).
+braid_length=58;        // [30:1:85]
+// Height of the hair above the skull at 100 mm scale (mm).
+crown_lift=6;           // [4:0.5:12]
+
 eye_x=16.24*eye_spacing;
 eye_z=39.16*face_length;
 eye_w=15.6*eye_size;
@@ -697,35 +719,48 @@ module ear() {
     }
 }
 
+include <anime_hair.scad>
+// Open fringe, no cheek locks and hanging braid lift off together. Other cuts split at the crown.
+// !xrot(150) anime_hair("whole"); // print whole
+// !xrot(-90) anime_hair("front"); // print front
+// !xrot(90) anime_hair("rear"); // print rear
+
 // Front faces -Y. BOT is the flat base. bust=false ends the sculpt at the upper neck.
 // Select a starting face from the OpenSCAD Customizer presets in anime_head.json.
-module anime_head(bust=true,anchor=BOT,spin=0,orient=UP) {
+module anime_head(bust=true,anchor=BOT,spin=0,orient=UP,hair=hair_mode) {
     base_z=bust?-45.5:-4;
     s=head_height/100;
     proportions=s*[head_width,cranial_depth,1];
     w=max(bust?92.2:77,2*vault_radius);
     attachable(anchor,spin,orient,size=v_mul(proportions,[w,89,crown_z-base_z]),
         cp=v_mul(proportions,[0,0,(crown_z+base_z)/2])) {
-        color("#dec9b9") scale(proportions) union() {
-            difference() {
-                union() {
-                    head_blank();
-                    neck(base_z);
-                    throat();
-                    xflip_copy() ear();
+        union() {
+            color("#dec9b9") scale(proportions) union() {
+                difference() {
+                    union() {
+                        head_blank();
+                        neck(base_z);
+                        throat();
+                        xflip_copy() ear();
+                    }
+                    xflip_copy() socket_cut();
+                    if (mouth_opening>0) mouth_gap();
+                    if (!bust && (under_chin_fullness>0 || jaw_curve>0))
+                        up(base_z) cuboid([180,100,40],anchor=TOP);
                 }
-                xflip_copy() socket_cut();
-                if (mouth_opening>0) mouth_gap();
-                if (!bust && (under_chin_fullness>0 || jaw_curve>0))
-                    up(base_z) cuboid([180,100,40],anchor=TOP);
+                xflip_copy() fitted_eye();
+                if (brow_projection>0) xflip_copy() eyebrow();
             }
-            xflip_copy() fitted_eye();
-            if (brow_projection>0) xflip_copy() eyebrow();
+            if (hair=="fused") color("#dec9b9") intersection() {
+                scale(proportions) hair_sculpt();
+                up(base_z*s) cuboid([4,4,3]*head_height,anchor=BOT);
+            }
+            if (hair=="removable") anime_hair();
         }
         children();
     }
 }
-// !anime_head(); // print
+// !anime_head(hair=hair_mode=="removable"?"bare":hair_mode); // print
 
 // $vpr=[90,0,0];
 // $vpt=[0,0,head_height*0.73];
