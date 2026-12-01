@@ -60,9 +60,9 @@ brow_tilt=-5;           // [-12:1:12]
 // Forward reach of the nose tip
 nose_projection=1;     // [0.55:0.05:1.50]
 // Prominence of the bridge at the chosen nose projection
-nose_bridge=1.2;         // [0.65:0.05:1.35]
+nose_bridge=1;         // [0.65:0.05:1.35]
 // Roundness of the nose tip in profile and across its width. 1 keeps the reference tip.
-nose_tip_roundness=1.2;  // [0.50:0.05:1.75]
+nose_tip_roundness=1;  // [0.50:0.05:1.75]
 // Depth of the hollows under the nose wings. 0 leaves the wings smooth.
 nostril_depth=1;       // [0:0.05:1.50]
 // Nose-to-upper-lip distance. Higher values lower the mouth.
@@ -73,15 +73,15 @@ mouth_width=0.8;         // [0.75:0.05:1.50]
 // Vertical scale of both lips around the mouth opening.
 mouth_height=1.2;        // [0.25:0.05:1.50]
 // Fullness of both lips. Values above the reference shape at 1.4 add height and depth.
-lip_fullness=0.3;        // [0.20:0.05:2.60]
+lip_fullness=0.7;        // [0.20:0.05:2.60]
 // Width of the plump part of both lips. At 1 the original taper is preserved.
 lip_fullness_width=1;    // [0.60:0.05:2.00]
 // Upper lip tilt about its top attachment (degrees). Positive rolls the mouth-facing edge forward.
-upper_lip_angle=-10;       // [-20:1:20]
+upper_lip_angle=0;       // [-20:1:20]
 // Vertical separation of the lips at the center at 100 mm head height (mm)
 mouth_opening=0.5;       // [0:0.25:2.5]
 // Height of the mouth corners relative to the middle at 100 mm scale
-mouth_curve=-0.25;      // [-1.5:0.25:2.5]
+mouth_curve=0;      // [-1.5:0.25:2.5]
 // Outer ear silhouette and rim
 ear_outline="classic"; // [classic,round,angular,pointed,folded]
 // Raised folds inside the ear bowl
