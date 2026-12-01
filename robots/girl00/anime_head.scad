@@ -28,6 +28,8 @@ chin_projection=1;    // [-3:0.25:3]
 cheek_fullness=-0.25;      // [-1:0.05:1]
 // Neck breadth below the jaw at fixed shoulder width
 neck_width=1;          // [0.80:0.01:1.15]
+// Sternocleidomastoid prominence from the collarbone to just behind the ear
+neck_muscle_relief=0.45;  // [0:0.05:1.50]
 // Overall eye scale, including globe and lids
 eye_size=0.9;            // [0.78:0.02:1.30]
 // Iris diameter at the chosen eye width
@@ -308,18 +310,26 @@ function neck_section(h)=let(j=min(h,mandible_h(h)),s=contour(neck_profile,j),
     pad=under_chin_fullness*(under_chin_fullness<0?0.24:0.50)*hollow
         *ease((h+18)/19)*(1-ease((j-4)/10)))
     [(s[0]-jaw)*lerp(1,neck_width,blend),s[1]-pad,s[2],nape];
+
+// Sternocleidomastoid stations give height, bearing from the front, angular half-width,
+// sternal rise, clavicular angular offset and clavicular rise. Rises are in mm.
+scm_profile=[[-41,4.5,5,0,13,0],[-39,4.5,5,0,13,0],[-33,7,7,1.6,14,0.55],[-25,16,13,2.0,16,1.15],
+    [-16,34,24,1.9,15,0.85],[-5,60,33,1.8,8,0.35],[6,82,36,1.7,0,0],
+    [16,100,31,1.35,0,0],[25,109,24,0,0,0]];
+function scm_roll(angle,width)=pow(max(0,1-pow(angle/width,2)),3);
+function neck_ring_xy(a,s,m)=let(sa=sin(a),ca=cos(a),across=acos(ca)-m[0],
+    relief=neck_muscle_relief*(m[2]*scm_roll(across,m[1])+m[4]*scm_roll(across-m[3],1.4*m[1])),
+    depth=ca>0?s[2]-s[1]:s[3]-s[2])
+    [(s[0]+relief)*sa,s[2]-(depth+relief)*ca];
+function neck_xy(a,h)=neck_ring_xy(a,neck_section(h),contour(scm_profile,mandible_h(h)));
+
 module neck(base_z) {
-    hs=[for (h=[floor(base_z)-1:0.8:28.7+max(0,rear_jaw_h-20)]) h];
-    rings=[for (h=hs) [neck_section(h),h>0?h*face_length:h]];
+    angles=lerpn(0,360,4*ceil(segs(32)/4),false);
+    rings=[for (h=[floor(base_z)-1:0.8:28.7+max(0,rear_jaw_h-20)]) let(
+        s=neck_section(h),m=contour(scm_profile,mandible_h(h)),z=h>0?h*face_length:h)
+        [for (a=angles) [each neck_ring_xy(a,s,m),z]]];
     intersection() {
-        union() for (i=[0:len(rings)-2]) hull()
-            for (j=[i,i+1]) let(s=rings[j][0])
-                translate([0,s[2],rings[j][1]]) scale([1,1,j==i?1:-1])
-                linear_extrude(height=ep,scale=0) union()
-                for (side=[-1,1]) intersection() {
-                    scale([s[0],side<0?s[2]-s[1]:s[3]-s[2]]/32) circle(r=32);
-                    move([-65,side<0?-45:0]) square([130,45]);
-                }
+        vnf_polyhedron(vnf_vertex_array(rings,col_wrap=true,caps=true,reverse=true),convexity=8);
         up(-45.5+96-1.9) oval([96,154,96]);
         up(base_z) cuboid([180,100,155],anchor=BOT);
     }
@@ -327,8 +337,6 @@ module neck(base_z) {
 
 // Roll a fillet around the intersection of the neck and mandible. Each radial
 // cubic leaves the neck along its tangent and arrives tangent to the underside.
-function neck_xy(a,h)=let(s=neck_section(h))
-    [s[0]*sin(a),s[2]-(cos(a)>0?s[2]-s[1]:s[3]-s[2])*cos(a)];
 function inside_jaw(p,h)=let(s=head_section(h),u=abs(p.x)/s[0])
     u<1 && p.y>=face_arc(s,u,h) && p.y<=s[2]+(s[3]-s[2])*sqrt(1-u*u);
 function jaw_floor(p,lo=0,hi=44)=hi-lo<0.015 ? (lo+hi)/2 :
